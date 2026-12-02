@@ -1,6 +1,11 @@
 package io.documentnode.epub4j.domain;
 
+import java.io.Closeable;
+import java.io.IOException;
 import java.io.Serializable;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,7 +44,7 @@ import java.util.Map;
  * @author paul
  * @author jake
  */
-public class Book implements Serializable {
+public class Book implements Serializable, Closeable {
 
   private static final long serialVersionUID = 2068355170895770100L;
 
@@ -300,5 +305,55 @@ public class Book implements Serializable {
   public Resource getNcxResource() {
     return ncxResource;
   }
-}
 
+  /**
+   * Closes the epub files held open for this book's lazily loaded resources
+   * (see {@code EpubReader#readEpubLazy}). Books that were read fully into
+   * memory hold no files, so this does nothing for them.
+   *
+   * <p>The book stays usable: a lazy resource read after closing opens the
+   * file again. Without calling this, the file is closed when the book is
+   * garbage collected, which can take a long time in a busy application.</p>
+   *
+   * @throws IOException if closing one of the files fails
+   */
+  @Override
+  public void close() throws IOException {
+    Set<LazyResourceProvider> providers =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Resource resource : resources.getAll()) {
+      addProvider(providers, resource);
+    }
+    addProvider(providers, opfResource);
+    addProvider(providers, ncxResource);
+    addProvider(providers, coverImage);
+    IOException failure = null;
+    for (LazyResourceProvider provider : providers) {
+      if (provider instanceof Closeable) {
+        try {
+          ((Closeable) provider).close();
+        } catch (IOException e) {
+          if (failure == null) {
+            failure = e;
+          } else {
+            failure.addSuppressed(e);
+          }
+        }
+      }
+    }
+    if (failure != null) {
+      throw failure;
+    }
+  }
+
+  private static void addProvider(Set<LazyResourceProvider> providers,
+      Resource resource) {
+    if (resource instanceof LazyResource) {
+      LazyResourceProvider provider =
+          ((LazyResource) resource).getResourceProvider();
+      if (provider != null) {
+        providers.add(provider);
+      }
+    }
+  }
+}

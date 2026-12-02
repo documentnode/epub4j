@@ -105,8 +105,13 @@ public class ResourceUtil {
    */
   public static Document getAsDocument(Resource resource)
       throws SAXException, IOException, ParserConfigurationException {
-    return getAsDocument(resource,
-        EpubProcessorSupport.createDocumentBuilder());
+    DocumentBuilder documentBuilder =
+        EpubProcessorSupport.getThreadDocumentBuilder();
+    try {
+      return getAsDocument(resource, documentBuilder);
+    } finally {
+      EpubProcessorSupport.releaseThreadDocumentBuilder(documentBuilder);
+    }
   }
 
   /**

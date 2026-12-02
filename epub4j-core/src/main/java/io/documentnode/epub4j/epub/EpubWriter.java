@@ -1,10 +1,12 @@
 package io.documentnode.epub4j.epub;
 
 import io.documentnode.epub4j.domain.Book;
+import io.documentnode.epub4j.domain.LazyResource;
 import io.documentnode.epub4j.domain.MediaTypes;
 import io.documentnode.epub4j.domain.Resource;
 import io.documentnode.epub4j.util.IOUtil;
 import io.documentnode.minilog.Logger;
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -27,6 +29,8 @@ public class EpubWriter {
   // package
   static final String EMPTY_NAMESPACE_PREFIX = "";
 
+  private static final int WRITE_BUFFER_SIZE = 64 * 1024;
+
   private BookProcessor bookProcessor = BookProcessor.IDENTITY_BOOKPROCESSOR;
 
   public EpubWriter() {
@@ -41,7 +45,10 @@ public class EpubWriter {
 
   public void write(Book book, OutputStream out) throws IOException {
     book = processBook(book);
-    ZipOutputStream resultStream = new ZipOutputStream(out);
+    // The deflater writes in small chunks; buffer them so an unbuffered target
+    // (e.g. a FileOutputStream) doesn't get a system call per chunk.
+    ZipOutputStream resultStream = new ZipOutputStream(
+        new BufferedOutputStream(out, WRITE_BUFFER_SIZE));
     writeMimeType(resultStream);
     writeContainer(resultStream);
     initTOCResource(book);
@@ -96,9 +103,18 @@ public class EpubWriter {
     }
     try {
       resultStream.putNextEntry(new ZipEntry("OEBPS/" + resource.getHref()));
-      InputStream inputStream = resource.getInputStream();
-      IOUtil.copy(inputStream, resultStream);
-      inputStream.close();
+      if (resource instanceof LazyResource
+          && !((LazyResource) resource).isInitialized()) {
+        // stream it, so writing doesn't pull every lazy resource into memory
+        try (InputStream inputStream = resource.getInputStream()) {
+          IOUtil.copy(inputStream, resultStream);
+        }
+      } else {
+        byte[] data = resource.getData();
+        if (data != null) {
+          resultStream.write(data);
+        }
+      }
     } catch (Exception e) {
       log.error(e.getMessage(), e);
     }

@@ -59,6 +59,11 @@ public class LazyResource extends Resource {
     }
   }
 
+  /** The provider this resource loads its data from. */
+  LazyResourceProvider getResourceProvider() {
+    return resourceProvider;
+  }
+
   /**
    * Initializes the resource by loading its data into memory.
    *

@@ -2,6 +2,7 @@ package io.documentnode.epub4j.epub;
 
 import io.documentnode.epub4j.Constants;
 import io.documentnode.minilog.Logger;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -9,6 +10,8 @@ import java.io.OutputStreamWriter;
 import java.io.UnsupportedEncodingException;
 import java.io.Writer;
 import java.net.URL;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
@@ -52,17 +55,50 @@ public class EpubProcessorSupport {
             previousLocation + systemId.substring(systemId.lastIndexOf('/'));
       }
 
-      if (this.getClass().getClassLoader().getResource(resourcePath) == null) {
+      byte[] dtd = loadCachedResource(resourcePath);
+      if (dtd == null) {
         throw new RuntimeException(
             "remote resource is not cached : [" + systemId
                 + "] cannot continue");
       }
 
-      InputStream in = EpubProcessorSupport.class.getClassLoader()
-          .getResourceAsStream(resourcePath);
-      return new InputSource(in);
+      InputSource result = new InputSource(new ByteArrayInputStream(dtd));
+      result.setPublicId(publicId);
+      result.setSystemId(systemId);
+      return result;
     }
   }
+
+  /**
+   * DTDs bundled with epub4j, read from the classpath once. Only files that
+   * exist are stored, so its size is bounded by what's in the jar.
+   */
+  private static final Map<String, byte[]> RESOLVED_RESOURCES =
+      new ConcurrentHashMap<>();
+
+  private static byte[] loadCachedResource(String resourcePath)
+      throws IOException {
+    byte[] cached = RESOLVED_RESOURCES.get(resourcePath);
+    if (cached == null) {
+      try (InputStream in = EpubProcessorSupport.class.getClassLoader()
+          .getResourceAsStream(resourcePath)) {
+        if (in == null) {
+          // not bundled: don't remember it, so odd DOCTYPEs can't grow the map
+          return null;
+        }
+        cached = in.readAllBytes();
+      }
+      RESOLVED_RESOURCES.putIfAbsent(resourcePath, cached);
+    }
+    return cached;
+  }
+
+  /**
+   * One DocumentBuilder per thread: creating a builder is expensive and
+   * builders are not thread-safe, but they can be reused after reset().
+   */
+  private static final ThreadLocal<DocumentBuilder> THREAD_DOCUMENT_BUILDER =
+      new ThreadLocal<>();
 
 
   private static void init() {
@@ -118,10 +154,49 @@ public class EpubProcessorSupport {
   }
 
   /**
-   * Creates a DocumentBuilder that looks up dtd's and schema's from epub4j's classpath.
+   * Returns this thread's reusable DocumentBuilder, with a fresh epub4j
+   * EntityResolver. Use it for a single parse on this thread, then pass it to
+   * {@link #releaseThreadDocumentBuilder(DocumentBuilder)}.
    *
    * @return a DocumentBuilder that looks up dtd's and schema's from epub4j's classpath.
    */
+  public static DocumentBuilder getThreadDocumentBuilder() {
+    DocumentBuilder result = THREAD_DOCUMENT_BUILDER.get();
+    if (result == null) {
+      result = createDocumentBuilder();
+      if (result == null) {
+        return null;
+      }
+      THREAD_DOCUMENT_BUILDER.set(result);
+    } else {
+      // the resolver keeps state (the previous location), so use a new one
+      result.setEntityResolver(getEntityResolver());
+    }
+    return result;
+  }
+
+  /**
+   * Resets a builder from {@link #getThreadDocumentBuilder()} after use, so
+   * the thread doesn't keep references to the last parsed input or to
+   * epub4j's resolver. That matters for long-lived pooled threads, and for
+   * plugin systems that unload epub4j's class loader.
+   *
+   * @param documentBuilder the builder to release, may be null
+   */
+  public static void releaseThreadDocumentBuilder(
+      DocumentBuilder documentBuilder) {
+    if (documentBuilder == null) {
+      return;
+    }
+    try {
+      documentBuilder.reset();
+      documentBuilder.setEntityResolver(null);
+    } catch (RuntimeException e) {
+      // a builder in an unknown state must not be reused
+      THREAD_DOCUMENT_BUILDER.remove();
+    }
+  }
+
   public static DocumentBuilder createDocumentBuilder() {
     DocumentBuilder result = null;
     try {
