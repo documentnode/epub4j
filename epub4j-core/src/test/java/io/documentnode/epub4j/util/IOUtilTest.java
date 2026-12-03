@@ -1,8 +1,5 @@
 package io.documentnode.epub4j.util;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
-
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -10,6 +7,8 @@ import java.util.Arrays;
 import java.util.Random;
 
 import org.junit.Test;
+
+import static org.junit.Assert.*;
 
 public class IOUtilTest {
 
@@ -72,6 +71,33 @@ public class IOUtilTest {
 			int actualResult = IOUtil.calcNewNrReadSize(testData[i], testData[i + 1]);
 			int expectedResult = testData[i + 2];
 			assertEquals((i / 3) + " : " + testData[i] + ", " + testData[i + 1], expectedResult, actualResult);
+		}
+	}
+
+	/**
+	 * A size from a zip header is only a hint: a header claiming far more
+	 * than the entry holds must not allocate it, and the data read is what
+	 * the stream actually has.
+	 */
+	@Test
+	public void testToByteArrayWithOversizedHint() throws IOException {
+		byte[] data = "small".getBytes();
+        assertArrayEquals(data, IOUtil.toByteArray(
+                new ByteArrayInputStream(data), Long.MAX_VALUE));
+        assertArrayEquals(data, IOUtil.toByteArray(
+                new ByteArrayInputStream(data), 2_000_000_000L));
+        assertArrayEquals(data, IOUtil.toByteArray(
+                new ByteArrayInputStream(data), 6));
+	}
+
+	/** A header claiming less than the entry holds still gets all of it. */
+	@Test
+	public void testToByteArrayWithUndersizedHint() throws IOException {
+		byte[] data = new byte[100_000];
+		new Random(1).nextBytes(data);
+		for (long hint : new long[]{-1, 0, 1, 99_999, 100_000}) {
+            assertArrayEquals("hint " + hint, data, IOUtil.toByteArray(
+                    new ByteArrayInputStream(data), hint));
 		}
 	}
 }

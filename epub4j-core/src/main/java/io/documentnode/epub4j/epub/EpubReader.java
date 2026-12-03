@@ -9,6 +9,7 @@ import io.documentnode.epub4j.domain.MediaTypes;
 import io.documentnode.epub4j.util.ResourceUtil;
 import io.documentnode.epub4j.util.StringUtil;
 import io.documentnode.minilog.Logger;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
@@ -58,6 +59,11 @@ public class EpubReader {
   /**
    * Reads this EPUB without loading any resources into memory.
    *
+   * <p>The book keeps the epub file open to load its lazy resources, also
+   * after {@code zipFile} is closed. Call {@link Book#close()} when done to
+   * release it. The file must stay in place, unchanged, while the book is
+   * used; to overwrite it, use {@link EpubWriter#write(Book, File)}.</p>
+   *
    * @param zipFile the file to load
    * @param encoding the encoding for XHTML files
    *
@@ -81,6 +87,11 @@ public class EpubReader {
   /**
    * Reads this EPUB without loading all resources into memory.
    *
+   * <p>The book keeps the epub file open to load its lazy resources, also
+   * after {@code zipFile} is closed. Call {@link Book#close()} when done to
+   * release it. The file must stay in place, unchanged, while the book is
+   * used; to overwrite it, use {@link EpubWriter#write(Book, File)}.</p>
+   *
    * @param zipFile the file to load
    * @param encoding the encoding for XHTML files
    * @param lazyLoadedTypes a list of the MediaType to load lazily
@@ -92,6 +103,41 @@ public class EpubReader {
     Resources resources = ResourcesLoader
         .loadResources(zipFile, encoding, lazyLoadedTypes);
     return readEpub(resources);
+  }
+
+  /**
+   * Reads the EPUB file without loading any resources into memory. Unlike
+   * {@link #readEpubLazy(ZipFile, String)}, there's no zip for the caller to
+   * close: close the book when done, e.g. with try-with-resources, to
+   * release the file. The file must stay in place, unchanged, while the book
+   * is used; to overwrite it, use {@link EpubWriter#write(Book, File)}.
+   *
+   * @param file the epub file
+   * @param encoding the encoding for XHTML files
+   * @return the book, its resources loaded when first used
+   * @throws IOException if reading fails
+   */
+  public Book readEpubLazy(File file, String encoding) throws IOException {
+    return readEpubLazy(file, encoding, Arrays.asList(MediaTypes.mediaTypes));
+  }
+
+  /**
+   * Reads the EPUB file without loading the given media types into memory;
+   * see {@link #readEpubLazy(File, String)}.
+   *
+   * @param file the epub file
+   * @param encoding the encoding for XHTML files
+   * @param lazyLoadedTypes the media types to load when first used
+   * @return the book
+   * @throws IOException if reading fails
+   */
+  public Book readEpubLazy(File file, String encoding,
+      List<MediaType> lazyLoadedTypes) throws IOException {
+    // the zip is only needed while reading; the book's lazy resources open
+    // the file themselves, and the book closes it
+    try (ZipFile zipFile = new ZipFile(file)) {
+      return readEpubLazy(zipFile, encoding, lazyLoadedTypes);
+    }
   }
 
   public Book readEpub(Resources resources) throws IOException {

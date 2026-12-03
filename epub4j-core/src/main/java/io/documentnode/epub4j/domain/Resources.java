@@ -2,6 +2,8 @@ package io.documentnode.epub4j.domain;
 
 import io.documentnode.epub4j.Constants;
 import io.documentnode.epub4j.util.StringUtil;
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,6 +29,21 @@ public class Resources implements Serializable {
   private Map<String, Resource> resources = new HashMap<>();
 
   /**
+   * Index of resources by id, so id lookups don't scan every resource.
+   *
+   * <p>Every change to {@link #resources} goes through this class (the
+   * getters hand out views that pass changes back to it), so the index is
+   * updated along with it. Each resource in the collection also tells it when its id
+   * changes ({@link #idChanged(Resource, String)}). What still isn't seen is
+   * {@code Resource.setHref(...)} on a resource that was already added, so
+   * every hit is checked against the href map too, and a stale one triggers
+   * a rebuild.</p>
+   */
+  private transient Map<String, Resource> idIndex;
+  /** Set once two resources shared an id; removals then rebuild the index. */
+  private transient boolean duplicateIds;
+
+  /**
    * Adds a resource to the resources.
    *
    * Fixes the resources id and href if necessary.
@@ -37,8 +54,135 @@ public class Resources implements Serializable {
   public Resource add(Resource resource) {
     fixResourceHref(resource);
     fixResourceId(resource);
-    this.resources.put(resource.getHref(), resource);
+    putResource(resource);
     return resource;
+  }
+
+  private void putResource(Resource resource) {
+    putResource(resource.getHref(), resource);
+  }
+
+  /** Puts the resource at the href, and indexes it. */
+  void putResource(String href, Resource resource) {
+    Resource previous = this.resources.put(href, resource);
+    if (previous != null && previous != resource) {
+      forget(previous);
+    }
+    resource.addIdIndex(this);
+    indexResource(resource, previous);
+  }
+
+  /** Stops indexing a resource that was taken out of {@link #resources}. */
+  void forget(Resource removed) {
+    removed.removeIdIndex(this);
+    removeFromIdIndex(removed);
+  }
+
+  /** Removes all resources. */
+  void clear() {
+    stopIndexingAll();
+    resources.clear();
+    idIndex = null;
+  }
+
+  /**
+   * Updates the id index for a resource of this collection whose id was
+   * changed from {@code previousId}; called by {@link Resource#setId}.
+   */
+  void idChanged(Resource resource, String previousId) {
+    if (idIndex == null) {
+      return; // built from the current ids when first needed
+    }
+    if (duplicateIds) {
+      rebuildIdIndex();
+      return;
+    }
+    if (previousId != null && idIndex.get(previousId) == resource) {
+      idIndex.remove(previousId);
+    }
+    String id = resource.getId();
+    if (StringUtil.isNotBlank(id)) {
+      Resource other = idIndex.putIfAbsent(id, resource);
+      if (other != null && other != resource) {
+        duplicateIds = true;
+      }
+    }
+  }
+
+  /**
+   * Adds the resource to the id index. If another resource (other than the
+   * one it replaced) already had that id, remembers that ids are duplicated.
+   */
+  private void indexResource(Resource resource, Resource replaced) {
+    if (StringUtil.isBlank(resource.getId())) {
+      return;
+    }
+    Resource other = idIndex().put(resource.getId(), resource);
+    if (other != null && other != resource && other != replaced) {
+      duplicateIds = true;
+    }
+  }
+
+  /**
+   * Takes a resource that is no longer in the href map out of the id index.
+   */
+  private void removeFromIdIndex(Resource resource) {
+    if (duplicateIds) {
+      // another resource may share its id, and the index may not point at
+      // that one: only a full rebuild finds it again
+      rebuildIdIndex();
+      return;
+    }
+    String id = resource.getId();
+    Map<String, Resource> index = idIndex();
+    if (id != null && index.get(id) == resource) {
+      index.remove(id);
+    }
+  }
+
+  /**
+   * Returns the id index, building it on first use (it isn't serialized).
+   */
+  private Map<String, Resource> idIndex() {
+    if (idIndex == null) {
+      rebuildIdIndex();
+    }
+    return idIndex;
+  }
+
+  private void rebuildIdIndex() {
+    duplicateIds = false;
+    Map<String, Resource> index = new HashMap<>();
+    for (Resource resource : resources.values()) {
+      String id = resource.getId();
+      if (StringUtil.isNotBlank(id)) {
+        // keep the first one, like the old linear scan did
+        if (index.putIfAbsent(id, resource) != null) {
+          duplicateIds = true;
+        }
+      }
+    }
+    idIndex = index;
+  }
+
+  /**
+   * Looks up a resource by id in the index and checks that the hit is still
+   * valid (still in this collection, still has that id).
+   */
+  private Resource lookupId(String id) {
+    Resource resource = idIndex().get(id);
+    if (resource == null || isStillIndexedAs(resource, id)) {
+      return resource;
+    }
+    // stale entry: someone changed the href after adding it
+    rebuildIdIndex();
+    return idIndex.get(id);
+  }
+
+  /** Whether the resource still has this id and is still in this collection. */
+  private boolean isStillIndexedAs(Resource resource, String id) {
+    return id.equals(resource.getId())
+        && resources.get(resource.getHref()) == resource;
   }
 
   /**
@@ -124,12 +268,7 @@ public class Resources implements Serializable {
     if (StringUtil.isBlank(id)) {
       return false;
     }
-    for (Resource resource : resources.values()) {
-      if (id.equals(resource.getId())) {
-        return true;
-      }
-    }
-    return false;
+    return lookupId(id) != null;
   }
 
   /**
@@ -142,12 +281,7 @@ public class Resources implements Serializable {
     if (StringUtil.isBlank(id)) {
       return null;
     }
-    for (Resource resource : resources.values()) {
-      if (id.equals(resource.getId())) {
-        return resource;
-      }
-    }
-    return null;
+    return lookupId(id);
   }
 
   /**
@@ -157,7 +291,11 @@ public class Resources implements Serializable {
    * @return the removed resource, null if not found
    */
   public Resource remove(String href) {
-    return resources.remove(href);
+    Resource removed = resources.remove(href);
+    if (removed != null) {
+      forget(removed);
+    }
+    return removed;
   }
 
   private void fixResourceHref(Resource resource) {
@@ -204,14 +342,26 @@ public class Resources implements Serializable {
    * The resources that make up this book.
    * Resources can be xhtml pages, images, xml documents, etc.
    *
-   * @return The resources that make up this book.
+   * @return The resources, by href. Changes to the map change this
+   * collection.
    */
   public Map<String, Resource> getResourceMap() {
+    return new ResourceMap(this);
+  }
+
+  /**
+   * The resources by href, for {@link ResourceMap} to read. Changes must go
+   * through this class.
+   */
+  Map<String, Resource> byHref() {
     return resources;
   }
 
+  /**
+   * @return All resources. Removing from them removes from this collection.
+   */
   public Collection<Resource> getAll() {
-    return resources.values();
+    return getResourceMap().values();
   }
 
 
@@ -234,7 +384,7 @@ public class Resources implements Serializable {
    * @param resources
    */
   public void set(Collection<Resource> resources) {
-    this.resources.clear();
+    clear();
     addAll(resources);
   }
 
@@ -246,7 +396,7 @@ public class Resources implements Serializable {
   public void addAll(Collection<Resource> resources) {
     for (Resource resource : resources) {
       fixResourceHref(resource);
-      this.resources.put(resource.getHref(), resource);
+      putResource(resource);
     }
   }
 
@@ -256,7 +406,29 @@ public class Resources implements Serializable {
    * @param resources A map with as keys the resources href and as values the Resources
    */
   public void set(Map<String, Resource> resources) {
-    this.resources = new HashMap<String, Resource>(resources);
+    stopIndexingAll();
+    this.resources = new HashMap<>(resources);
+    this.idIndex = null;
+    startIndexingAll();
+  }
+
+  private void stopIndexingAll() {
+    for (Resource resource : this.resources.values()) {
+      resource.removeIdIndex(this);
+    }
+  }
+
+  private void startIndexingAll() {
+    for (Resource resource : this.resources.values()) {
+      resource.addIdIndex(this);
+    }
+  }
+
+  /** Has the resources tell this collection about id changes again. */
+  private void readObject(ObjectInputStream in)
+      throws IOException, ClassNotFoundException {
+    in.defaultReadObject();
+    startIndexingAll();
   }
 
 
@@ -368,9 +540,10 @@ public class Resources implements Serializable {
   /**
    * All resource hrefs
    *
-   * @return all resource hrefs
+   * @return All resource hrefs. Removing from them removes from this
+   * collection.
    */
   public Collection<String> getAllHrefs() {
-    return resources.keySet();
+    return getResourceMap().keySet();
   }
 }
