@@ -12,10 +12,13 @@ import net.lingala.zip4j.model.LocalFileHeader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 
@@ -30,10 +33,10 @@ public class ResourcesLoader {
 
   /**
    * Loads the entries of the zipFile as resources.
-   *
+   * <p>
    * The MediaTypes that are in the lazyLoadedTypes will not get their
    * contents loaded, but are stored as references to entries into the
-   * ZipFile and are loaded on demand by the Resource system.
+   * ZipFile and are loaded on demand by the Resource system.</p>
    *
    * <p>Plain (unencrypted, non-split) archives are read through a single
    * {@link java.util.zip.ZipFile}, which opens the file once and reads every
@@ -43,6 +46,25 @@ public class ResourcesLoader {
    * chapters. Encrypted or
    * split archives, and archives whose entry names the JDK can't decode,
    * still go through zip4j.</p>
+   *
+   * <p>How the two readers compare:</p>
+   * <ul>
+   * <li>Both readers check CRCs of the resources they load, and throw a
+   * {@link net.lingala.zip4j.exception.ZipException} for an entry whose
+   * data doesn't match. Lazy resources aren't checked when they are loaded
+   * later, as before.</li>
+   * <li>Unless a charset is set (below), entry names stored without the
+   * zip's UTF-8 flag are decoded as UTF-8 by the JDK reader, so a UTF-8
+   * name stored without the flag, as many EPUB tools write them, matches
+   * its href in the manifest. zip4j decodes such names as CP437, so
+   * <code>OEBPS/caf&eacute;.html</code> comes back as
+   * <code>OEBPS/caf&#x251C;&#x2310;.html</code>. If even one name isn't
+   * valid UTF-8, the whole archive is read by zip4j, and all its names
+   * without the flag are decoded as CP437.</li>
+   * <li>A charset set with {@code ZipFile.setCharset} is used by both
+   * readers, and by the lazy resources, to decode names stored without the
+   * flag.</li>
+   * </ul>
    *
    * @param zipFile
    * @param defaultHtmlEncoding
@@ -56,7 +78,8 @@ public class ResourcesLoader {
 
     if (canUseJdkZip(zipFile)) {
       try {
-        return loadResourcesWithJdkZip(zipFile.getFile(), defaultHtmlEncoding,
+        return loadResourcesWithJdkZip(zipFile.getFile(), zipFile.getCharset(),
+            defaultHtmlEncoding,
             lazyLoadedTypes);
       } catch (ZipException | IllegalArgumentException e) {
         // e.g. entry names that are not valid UTF-8; zip4j is more lenient
@@ -78,13 +101,18 @@ public class ResourcesLoader {
     }
   }
 
-  private static Resources loadResourcesWithJdkZip(File file,
+  /**
+   * @param charset decodes entry names stored without the zip's UTF-8 flag,
+   * as zip4j would with the charset set on its ZipFile
+   */
+  private static Resources loadResourcesWithJdkZip(File file, Charset charset,
       String defaultHtmlEncoding, List<MediaType> lazyLoadedTypes)
       throws IOException {
     Resources result = new Resources();
     LazyResourceProvider resourceProvider = null;
 
-    try (java.util.zip.ZipFile jdkZip = new java.util.zip.ZipFile(file)) {
+    try (java.util.zip.ZipFile jdkZip =
+        new java.util.zip.ZipFile(file, charset)) {
       Enumeration<? extends ZipEntry> entries = jdkZip.entries();
       while (entries.hasMoreElements()) {
         ZipEntry zipEntry = entries.nextElement();
@@ -96,14 +124,17 @@ public class ResourcesLoader {
         Resource resource;
         if (shouldLoadLazy(href, lazyLoadedTypes)) {
           if (resourceProvider == null) {
-            resourceProvider = new EpubResourceProvider(file.getAbsolutePath());
+            resourceProvider =
+                new EpubResourceProvider(file.getAbsolutePath(), charset);
           }
           resource = new LazyResource(resourceProvider, zipEntry.getSize(),
               href);
         } else {
-          try (InputStream in = jdkZip.getInputStream(zipEntry)) {
-            resource = new Resource(null,
-                IOUtil.toByteArray(in, zipEntry.getSize()), href,
+          try (CheckedInputStream in = new CheckedInputStream(
+              jdkZip.getInputStream(zipEntry), new CRC32())) {
+            byte[] data = IOUtil.toByteArray(in, zipEntry.getSize());
+            verifyCrc(zipEntry, in.getChecksum().getValue());
+            resource = new Resource(null, data, href,
                 MediaTypes.determineMediaType(href));
           }
         }
@@ -111,6 +142,18 @@ public class ResourcesLoader {
       }
     }
     return result;
+  }
+
+  /**
+   * The JDK's ZipFile doesn't check CRCs; zip4j does. Throws what zip4j
+   * throws if the entry's data, all of which was read, doesn't match its CRC.
+   */
+  private static void verifyCrc(ZipEntry entry, long crc) throws IOException {
+    if (entry.getCrc() != -1 && entry.getCrc() != crc) {
+      throw new ZipException(
+          "Reached end of entry, but crc verification failed for "
+              + entry.getName());
+    }
   }
 
   private static Resources loadResourcesWithZip4j(ZipFile zipFile,

@@ -316,6 +316,11 @@ public class Book implements Serializable, Closeable {
    * file again. Without calling this, the file is closed when the book is
    * garbage collected, which can take a long time in a busy application.</p>
    *
+   * <p>Only epub4j's own {@link EpubResourceProvider}s are closed. They open
+   * their file again when used, so closing one shared with another book
+   * doesn't break that book. Other {@link LazyResourceProvider}s are left
+   * to whoever created them.</p>
+   *
    * @throws IOException if closing one of the files fails
    */
   @Override
@@ -403,16 +408,16 @@ public class Book implements Serializable, Closeable {
   }
 
   /**
-   * Closes the providers that can be closed. Tries all of them, then throws
-   * the first failure with the others suppressed.
+   * Closes the {@link EpubResourceProvider}s among the providers. Tries all
+   * of them, then throws the first failure with the others suppressed.
    */
   private static void closeAll(Set<LazyResourceProvider> providers)
       throws IOException {
     IOException failure = null;
     for (LazyResourceProvider provider : providers) {
-      if (provider instanceof Closeable) {
+      if (provider instanceof EpubResourceProvider) {
         try {
-          ((Closeable) provider).close();
+          ((EpubResourceProvider) provider).close();
         } catch (IOException e) {
           if (failure == null) {
             failure = e;

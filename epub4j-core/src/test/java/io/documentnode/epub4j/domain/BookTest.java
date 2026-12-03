@@ -2,6 +2,8 @@ package io.documentnode.epub4j.domain;
 
 import io.documentnode.epub4j.epub.EpubReader;
 import io.documentnode.epub4j.epub.EpubWriter;
+
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -128,5 +130,30 @@ public class BookTest {
 		book.close();
 
 		Assert.assertArrayEquals("Hello".getBytes(), chapter.getData());
+	}
+
+	/** close() leaves providers it didn't create to whoever created them. */
+	@Test
+	public void testCloseLeavesOtherProvidersOpen() throws IOException {
+		class SharedProvider implements LazyResourceProvider, java.io.Closeable {
+			boolean closed;
+
+			@Override
+			public InputStream getResourceStream(String href) {
+				return new ByteArrayInputStream("Hello".getBytes());
+			}
+
+			@Override
+			public void close() {
+				closed = true;
+			}
+		}
+		SharedProvider provider = new SharedProvider();
+		Book book = new Book();
+		book.addResource(new LazyResource(provider, "chapter1.html"));
+
+		book.close();
+
+		Assert.assertFalse(provider.closed);
 	}
 }

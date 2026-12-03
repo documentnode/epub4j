@@ -235,6 +235,167 @@ public class ResourcesLoaderTest {
   }
 
   /**
+   * Like the test above, but wrong_size_in_both_headers.epub claims
+   * 0x7FFFFFF0 bytes for OEBPS/chapter1.html in its local header too, so
+   * reading it as a stream, which only sees local headers, is fooled as
+   * well. Loading from the zip's directory, from a stream, and whole books
+   * both ways must all read the 152 bytes the entry holds, never null.
+   */
+  @Test
+  public void testLoadResources_ignoresWrongSizeInBothHeaders()
+      throws IOException {
+    File zip = File.createTempFile("wrongSizes", ".epub");
+    try {
+      try (InputStream in = getClass().getResourceAsStream(
+          "/wrong_size_in_both_headers.epub")) {
+        Files.copy(in, zip.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      }
+      for (List<MediaType> lazyTypes : Arrays.asList(
+          Collections.<MediaType>emptyList(),
+          Arrays.asList(MediaTypes.mediaTypes))) {
+        try (ZipFile zipFile = new ZipFile(zip)) {
+          assertSmallChapter(ResourcesLoader.loadResources(zipFile, encoding,
+              lazyTypes).getByHref("OEBPS/chapter1.html"));
+        }
+      }
+      try (ZipInputStream in = new ZipInputStream(new FileInputStream(zip))) {
+        assertSmallChapter(ResourcesLoader.loadResources(in, encoding)
+            .getByHref("OEBPS/chapter1.html"));
+      }
+
+      Book fromStream;
+      try (InputStream in = new FileInputStream(zip)) {
+        fromStream = new EpubReader().readEpub(in);
+      }
+      Book fromZip;
+      try (ZipFile zipFile = new ZipFile(zip)) {
+        fromZip = new EpubReader().readEpub(zipFile);
+      }
+      for (Book book : Arrays.asList(fromStream, fromZip)) {
+        Assert.assertEquals("Wrong size in header", book.getTitle());
+        assertSmallChapter(book.getSpine().getResource(0));
+      }
+    } finally {
+      zip.delete();
+    }
+  }
+
+  /**
+   * The zip4j branch of loadResources(ZipFile) with the same lying sizes.
+   * It is only used for archives the JDK can't open:
+   * wrong_size_in_both_headers_non_utf8.epub adds an entry whose name is
+   * ISO-8859-1, not UTF-8, so loading falls back to zip4j. (Lazy loading
+   * isn't covered: it reads through the JDK's zip, which can't open such
+   * archives at all.)
+   */
+  @Test
+  public void testLoadResources_ZipFile_zip4jIgnoresWrongSizeInBothHeaders()
+      throws IOException {
+    File zip = File.createTempFile("wrongSizesZip4j", ".epub");
+    try {
+      try (InputStream in = getClass().getResourceAsStream(
+          "/wrong_size_in_both_headers_non_utf8.epub")) {
+        Files.copy(in, zip.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      }
+      Resources resources;
+      try (ZipFile zipFile = new ZipFile(zip)) {
+        resources = ResourcesLoader.loadResources(zipFile, encoding);
+      }
+      boolean zip4jRead = false;
+      for (String href : resources.getAllHrefs()) {
+        zip4jRead |= href.startsWith("OEBPS/caf") && !href.equals(
+            "OEBPS/cafe.html");
+      }
+      Assert.assertTrue("the non-UTF-8 entry was read, so zip4j was used",
+          zip4jRead);
+      assertSmallChapter(resources.getByHref("OEBPS/chapter1.html"));
+
+      Book book;
+      try (ZipFile zipFile = new ZipFile(zip)) {
+        book = new EpubReader().readEpub(zipFile);
+      }
+      Assert.assertEquals("Wrong size in header", book.getTitle());
+      assertSmallChapter(book.getSpine().getResource(0));
+    } finally {
+      zip.delete();
+    }
+  }
+
+  /**
+   * wrong_crc.epub is a small, valid EPUB except that the CRC of
+   * OEBPS/chapter1.html doesn't match its data. Loading it fails, as it
+   * does with zip4j, instead of loading the corrupt data without an error.
+   */
+  @Test
+  public void testLoadResources_ZipFile_rejectsWrongCrc() throws IOException {
+    File zip = File.createTempFile("wrongCrc", ".epub");
+    try {
+      try (InputStream in = getClass().getResourceAsStream(
+          "/wrong_crc.epub")) {
+        Files.copy(in, zip.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      }
+      try (ZipFile zipFile = new ZipFile(zip)) {
+        ResourcesLoader.loadResources(zipFile, encoding);
+        Assert.fail("loaded an entry whose CRC doesn't match");
+      } catch (ZipException e) {
+        Assert.assertTrue(e.getMessage(), e.getMessage().contains(
+            "crc verification failed for OEBPS/chapter1.html"));
+      }
+    } finally {
+      zip.delete();
+    }
+  }
+
+  /**
+   * Entry names stored without the UTF-8 flag are decoded with the charset
+   * set on the zip4j ZipFile, eagerly and lazily, and as UTF-8 otherwise.
+   * The name here is the UTF-8 bytes of "caf\u00e9.html", which read as
+   * ISO-8859-1 are "caf\u00c3\u00a9.html".
+   */
+  @Test
+  public void testLoadResources_ZipFile_usesCharsetOfZipFile()
+      throws IOException {
+    File zip = File.createTempFile("charset", ".epub");
+    try {
+      try (ZipOutputStream out = new ZipOutputStream(
+          new FileOutputStream(zip), StandardCharsets.ISO_8859_1)) {
+        addEntry(out, "OEBPS/caf\u00c3\u00a9.html", "<html/>");
+      }
+
+      try (ZipFile zipFile = new ZipFile(zip)) {
+        Resources resources = ResourcesLoader.loadResources(zipFile, encoding);
+        Assert.assertNotNull(resources.getByHref("OEBPS/caf\u00e9.html"));
+      }
+
+      for (List<MediaType> lazyTypes : Arrays.asList(
+          Collections.<MediaType>emptyList(),
+          Arrays.asList(MediaTypes.mediaTypes))) {
+        try (ZipFile zipFile = new ZipFile(zip)) {
+          zipFile.setCharset(StandardCharsets.ISO_8859_1);
+          Resources resources = ResourcesLoader.loadResources(zipFile,
+              encoding, lazyTypes);
+          Resource chapter =
+              resources.getByHref("OEBPS/caf\u00c3\u00a9.html");
+          Assert.assertNotNull(chapter);
+          Assert.assertArrayEquals("<html/>".getBytes(encoding),
+              chapter.getData());
+        }
+      }
+    } finally {
+      zip.delete();
+    }
+  }
+
+  private static void assertSmallChapter(Resource chapter) throws IOException {
+    Assert.assertNotNull(chapter);
+    byte[] data = chapter.getData();
+    Assert.assertNotNull(data);
+    Assert.assertEquals(152, data.length);
+    Assert.assertEquals(152, chapter.getSize());
+    Assert.assertTrue(new String(data, encoding).contains("<p>small</p>"));
+  }
+
+  /**
    * An entry name that isn't valid UTF-8 (here ISO-8859-1 without the UTF-8
    * flag) can't be opened by java.util.zip.ZipFile; loading must fall back to
    * zip4j and still read every entry.

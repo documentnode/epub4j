@@ -18,7 +18,10 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -262,5 +265,35 @@ public class EpubWriterTest {
       target.delete();
       folder.toFile().delete();
     }
+  }
+
+  /**
+   * Resources are written from getInputStream(), so a subclass that only
+   * overrides that is written with its content.
+   */
+  @Test
+  public void testWritesResourceFromGetInputStream() throws IOException {
+    Book book = new Book();
+    book.getMetadata().addTitle("Streamed");
+    book.addResource(new Resource("extra/x.html") {
+      @Override
+      public InputStream getInputStream() {
+        return new ByteArrayInputStream("<html>streamed</html>".getBytes());
+      }
+    });
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+    new EpubWriter().write(book, out);
+
+    byte[] written = null;
+    try (ZipInputStream zip = new ZipInputStream(
+        new ByteArrayInputStream(out.toByteArray()))) {
+      for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+        if (entry.getName().equals("OEBPS/extra/x.html")) {
+          written = zip.readAllBytes();
+        }
+      }
+    }
+    Assert.assertArrayEquals("<html>streamed</html>".getBytes(), written);
   }
 }

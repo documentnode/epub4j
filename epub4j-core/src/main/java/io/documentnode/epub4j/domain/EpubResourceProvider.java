@@ -4,6 +4,8 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.zip.ZipEntry;
@@ -24,6 +26,8 @@ import java.util.zip.ZipFile;
 public class EpubResourceProvider implements LazyResourceProvider, Closeable {
 
   private final String epubFilename;
+  /** Decodes entry names stored without the zip's UTF-8 flag. */
+  private final Charset charset;
   /** Guarded by {@code this}. */
   private ZipFile zipFile;
 
@@ -31,12 +35,22 @@ public class EpubResourceProvider implements LazyResourceProvider, Closeable {
    * @param epubFilename the file name for the epub we're created from.
    */
   public EpubResourceProvider(String epubFilename) {
+    this(epubFilename, StandardCharsets.UTF_8);
+  }
+
+  /**
+   * @param epubFilename the file name for the epub we're created from.
+   * @param charset decodes entry names stored without the zip's UTF-8 flag,
+   * as the hrefs of the lazy resources were decoded.
+   */
+  public EpubResourceProvider(String epubFilename, Charset charset) {
     this.epubFilename = epubFilename;
+    this.charset = charset;
   }
 
   private synchronized ZipFile zipFile() throws IOException {
     if (zipFile == null) {
-      zipFile = new ZipFile(epubFilename);
+      zipFile = new ZipFile(epubFilename, charset);
     }
     return zipFile;
   }

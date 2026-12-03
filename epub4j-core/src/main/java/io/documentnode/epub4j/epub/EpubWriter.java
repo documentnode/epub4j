@@ -1,7 +1,6 @@
 package io.documentnode.epub4j.epub;
 
 import io.documentnode.epub4j.domain.Book;
-import io.documentnode.epub4j.domain.LazyResource;
 import io.documentnode.epub4j.domain.MediaTypes;
 import io.documentnode.epub4j.domain.Resource;
 import io.documentnode.epub4j.util.IOUtil;
@@ -147,17 +146,8 @@ public class EpubWriter {
     try {
       resultStream.putNextEntry(
           new ZipEntry(CONTENT_FOLDER + resource.getHref()));
-      if (resource instanceof LazyResource
-          && !((LazyResource) resource).isInitialized()) {
-        // stream it, so writing doesn't pull every lazy resource into memory
-        try (InputStream inputStream = resource.getInputStream()) {
-          IOUtil.copy(inputStream, resultStream);
-        }
-      } else {
-        byte[] data = resource.getData();
-        if (data != null) {
-          resultStream.write(data);
-        }
+      try (InputStream inputStream = resource.getInputStream()) {
+        IOUtil.copy(inputStream, resultStream);
       }
     } catch (Exception e) {
       log.error(e.getMessage(), e);

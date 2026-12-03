@@ -55,4 +55,20 @@ public class ResourceUtilTest {
       Assert.assertTrue(e.toString(), e.getMessage().contains("not cached"));
     }
   }
+
+  /**
+   * A DOCTYPE pointing at a local file is refused, also the second time on
+   * the same thread, when the thread's builder is reused.
+   */
+  @Test
+  public void testGetAsDocument_refusesFileDtdOnEveryParse() {
+    for (int i = 0; i < 2; i++) {
+      try {
+        ResourceUtil.getAsDocument(xhtmlWithDoctype("file:///etc/hostname"));
+        Assert.fail("loaded a file:// DTD, parse " + (i + 1));
+      } catch (Exception e) {
+        Assert.assertTrue(e.toString(), e.getMessage().contains("not cached"));
+      }
+    }
+  }
 }

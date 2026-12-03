@@ -140,14 +140,6 @@ public class EpubProcessorSupport {
     return path.startsWith(DTD_FOLDER) ? path : null;
   }
 
-  /**
-   * One DocumentBuilder per thread: creating a builder is expensive and
-   * builders are not thread-safe, but they can be reused after reset().
-   */
-  private static final ThreadLocal<DocumentBuilder> THREAD_DOCUMENT_BUILDER =
-      new ThreadLocal<>();
-
-
   private static void init() {
     EpubProcessorSupport.documentBuilderFactory = DocumentBuilderFactory
         .newInstance();
@@ -198,50 +190,6 @@ public class EpubProcessorSupport {
 
   public DocumentBuilderFactory getDocumentBuilderFactory() {
     return documentBuilderFactory;
-  }
-
-  /**
-   * Returns this thread's reusable DocumentBuilder, with a fresh epub4j
-   * EntityResolver. Use it for a single parse on this thread, then pass it to
-   * {@link #releaseThreadDocumentBuilder(DocumentBuilder)}.
-   *
-   * @return a DocumentBuilder that looks up dtd's and schema's from epub4j's classpath.
-   */
-  public static DocumentBuilder getThreadDocumentBuilder() {
-    DocumentBuilder result = THREAD_DOCUMENT_BUILDER.get();
-    if (result == null) {
-      result = createDocumentBuilder();
-      if (result == null) {
-        return null;
-      }
-      THREAD_DOCUMENT_BUILDER.set(result);
-    } else {
-      // the resolver keeps state (the previous location), so use a new one
-      result.setEntityResolver(getEntityResolver());
-    }
-    return result;
-  }
-
-  /**
-   * Resets a builder from {@link #getThreadDocumentBuilder()} after use, so
-   * the thread doesn't keep references to the last parsed input or to
-   * epub4j's resolver. That matters for long-lived pooled threads, and for
-   * plugin systems that unload epub4j's class loader.
-   *
-   * @param documentBuilder the builder to release, may be null
-   */
-  public static void releaseThreadDocumentBuilder(
-      DocumentBuilder documentBuilder) {
-    if (documentBuilder == null) {
-      return;
-    }
-    try {
-      documentBuilder.reset();
-      documentBuilder.setEntityResolver(null);
-    } catch (RuntimeException e) {
-      // a builder in an unknown state must not be reused
-      THREAD_DOCUMENT_BUILDER.remove();
-    }
   }
 
   public static DocumentBuilder createDocumentBuilder() {

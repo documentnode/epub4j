@@ -5,6 +5,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import io.documentnode.epub4j.epub.EpubWriter;
+import java.nio.charset.StandardCharsets;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -406,6 +410,67 @@ public class ResourcesTest {
 	public void testCannotAddToValues() {
 		twoChapters().getAll().add(new Resource("c", "3".getBytes(), "c.xhtml",
 				MediaTypes.XHTML));
+	}
+
+	/** a resource renamed after it was added to a book is found. */
+	@Test
+	public void testGetByIdAfterRenameInBook() {
+		Book book = new Book();
+		Resource resource = new Resource("<html/>".getBytes(), "text/a.html");
+		book.addResource(resource);
+
+		resource.setId("renamed");
+
+		Assert.assertSame(resource, book.getResources().getById("renamed"));
+		Assert.assertTrue(book.getResources().containsId("renamed"));
+	}
+
+	/**
+	 * fixResourceId on a resource that is already in the collection
+	 * (as CoverPageBookProcessor does) gives it a new id that is found.
+	 */
+	@Test
+	public void testFixResourceIdOnMember() {
+		Book book = new Book();
+		Resource cover = new Resource("<html/>".getBytes(), "text/cover.html");
+		book.addResource(cover);
+		Assert.assertEquals("cover", cover.getId());
+
+		book.getResources().fixResourceId(cover);
+
+		Assert.assertEquals("item_1", cover.getId());
+		Assert.assertSame(cover, book.getResources().getById("item_1"));
+		Assert.assertNull(book.getResources().getById("cover"));
+	}
+
+	/**
+	 * an id taken by renaming is not given to a resource added
+	 * later, so the written OPF has no duplicate manifest ids.
+	 */
+	@Test
+	public void testNoDuplicateIdAfterRename() throws IOException {
+		Book book = new Book();
+		Resource first = new Resource("<html/>".getBytes(), "text/a.html");
+		book.addResource(first);
+		first.setId("chapter");
+
+		Resource second = book.addResource(
+				new Resource("<html/>".getBytes(), "other/chapter.html"));
+
+		Assert.assertEquals("item_1", second.getId());
+		ByteArrayOutputStream epub = new ByteArrayOutputStream();
+		new EpubWriter().write(book, epub);
+		String opf = null;
+		try (ZipInputStream zip = new ZipInputStream(
+				new ByteArrayInputStream(epub.toByteArray()))) {
+			for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+				if (entry.getName().endsWith(".opf")) {
+					opf = new String(zip.readAllBytes(), StandardCharsets.UTF_8);
+				}
+			}
+		}
+		Assert.assertNotNull(opf);
+		Assert.assertEquals(1, opf.split("id=\"chapter\"", -1).length - 1);
 	}
 
 	private static Resources serializedCopy(Resources resources)
