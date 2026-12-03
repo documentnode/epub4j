@@ -8,8 +8,11 @@ import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Collection;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.Assert;
 import org.junit.Test;
@@ -275,6 +278,134 @@ public class ResourcesTest {
 			Assert.assertTrue("unique id", ids.add(resource.getId()));
 			Assert.assertSame(resource, resources.getById(resource.getId()));
 		}
+	}
+
+	private static Resources twoChapters() {
+		Resources resources = new Resources();
+		resources.add(new Resource("a", "1".getBytes(), "a.xhtml",
+				MediaTypes.XHTML));
+		resources.add(new Resource("b", "2".getBytes(), "b.xhtml",
+				MediaTypes.XHTML));
+		return resources;
+	}
+
+	/** The views follow changes made to the collection afterwards. */
+	@Test
+	public void testViewsAreLive() {
+		Resources resources = twoChapters();
+		Map<String, Resource> map = resources.getResourceMap();
+		Collection<Resource> all = resources.getAll();
+		Collection<String> hrefs = resources.getAllHrefs();
+
+		Resource c = resources.add(new Resource("c", "3".getBytes(), "c.xhtml",
+				MediaTypes.XHTML));
+
+		Assert.assertEquals(3, map.size());
+		Assert.assertSame(c, map.get("c.xhtml"));
+		Assert.assertTrue(all.contains(c));
+		Assert.assertTrue(hrefs.contains("c.xhtml"));
+	}
+
+	/** A resource put into the map is found by its id. */
+	@Test
+	public void testPutIntoMap() {
+		Resources resources = twoChapters();
+		Resource old = resources.getByHref("a.xhtml");
+		Resource c = new Resource("c", "3".getBytes(), "c.xhtml",
+				MediaTypes.XHTML);
+		Resource replacement = new Resource("d", "4".getBytes(), "a.xhtml",
+				MediaTypes.XHTML);
+
+		Assert.assertNull(resources.getResourceMap().put("c.xhtml", c));
+		Assert.assertSame(old,
+				resources.getResourceMap().put("a.xhtml", replacement));
+
+		Assert.assertSame(c, resources.getById("c"));
+		Assert.assertSame(replacement, resources.getById("d"));
+		Assert.assertNull(resources.getById("a"));
+		old.setId("e");
+		Assert.assertNull("no longer in the collection", resources.getById("e"));
+		c.setId("f");
+		Assert.assertSame("renames are seen", c, resources.getById("f"));
+	}
+
+	/** Each way of removing through the views takes the id out. */
+	@Test
+	public void testRemoveThroughViews() {
+		Resources resources = twoChapters();
+		resources.getResourceMap().remove("a.xhtml");
+		Assert.assertNull(resources.getById("a"));
+
+		resources = twoChapters();
+		resources.getAll().remove(resources.getByHref("a.xhtml"));
+		Assert.assertNull(resources.getById("a"));
+
+		resources = twoChapters();
+		resources.getAllHrefs().remove("a.xhtml");
+		Assert.assertNull(resources.getById("a"));
+
+		resources = twoChapters();
+		resources.getAll().removeIf(resource -> resource.getId().equals("a"));
+		Assert.assertNull(resources.getById("a"));
+
+		resources = twoChapters();
+		Resource removed = null;
+		for (Iterator<Resource> it = resources.getAll().iterator();
+				it.hasNext(); ) {
+			Resource resource = it.next();
+			if (resource.getId().equals("a")) {
+				it.remove();
+				removed = resource;
+			}
+		}
+		Assert.assertNull(resources.getById("a"));
+		Assert.assertSame(resources.getByHref("b.xhtml"), resources.getById("b"));
+		Assert.assertEquals(1, resources.size());
+		removed.setId("c");
+		Assert.assertNull("no longer in the collection", resources.getById("c"));
+	}
+
+	/** Clearing through the views empties the index too. */
+	@Test
+	public void testClearThroughViews() {
+		Resources resources = twoChapters();
+		Resource a = resources.getByHref("a.xhtml");
+		resources.getResourceMap().clear();
+		Assert.assertTrue(resources.isEmpty());
+		Assert.assertNull(resources.getById("a"));
+		a.setId("c");
+		Assert.assertNull(resources.getById("c"));
+
+		resources = twoChapters();
+		resources.getAll().clear();
+		Assert.assertTrue(resources.isEmpty());
+		Assert.assertNull(resources.getById("b"));
+	}
+
+	/** Replacing a resource through a map entry updates the index. */
+	@Test
+	public void testSetValueOfEntry() {
+		Resources resources = twoChapters();
+		Resource replacement = new Resource("c", "3".getBytes(), "a.xhtml",
+				MediaTypes.XHTML);
+
+		for (Map.Entry<String, Resource> entry
+				: resources.getResourceMap().entrySet()) {
+			if (entry.getKey().equals("a.xhtml")) {
+				entry.setValue(replacement);
+			}
+		}
+
+		Assert.assertSame(replacement, resources.getByHref("a.xhtml"));
+		Assert.assertSame(replacement, resources.getById("c"));
+		Assert.assertNull(resources.getById("a"));
+	}
+
+	/** Like the map's own values and keys, they can't be added to. */
+	@Test(expected = UnsupportedOperationException.class)
+	public void testCannotAddToValues() {
+		twoChapters().getAll().add(new Resource("c", "3".getBytes(), "c.xhtml",
+				MediaTypes.XHTML));
 	}
 
 	private static Resources serializedCopy(Resources resources)

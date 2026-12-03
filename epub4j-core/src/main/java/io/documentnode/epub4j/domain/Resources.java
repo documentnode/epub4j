@@ -8,7 +8,6 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,8 +32,8 @@ public class Resources implements Serializable {
    * Index of resources by id, so id lookups don't scan every resource.
    *
    * <p>Every change to {@link #resources} goes through this class (the
-   * getters only hand out read-only views), so the index is updated along
-   * with it. Each resource in the collection also tells it when its id
+   * getters hand out views that pass changes back to it), so the index is
+   * updated along with it. Each resource in the collection also tells it when its id
    * changes ({@link #idChanged(Resource, String)}). What still isn't seen is
    * {@code Resource.setHref(...)} on a resource that was already added, so
    * every hit is checked against the href map too, and a stale one triggers
@@ -60,13 +59,30 @@ public class Resources implements Serializable {
   }
 
   private void putResource(Resource resource) {
-    Resource previous = this.resources.put(resource.getHref(), resource);
+    putResource(resource.getHref(), resource);
+  }
+
+  /** Puts the resource at the href, and indexes it. */
+  void putResource(String href, Resource resource) {
+    Resource previous = this.resources.put(href, resource);
     if (previous != null && previous != resource) {
-      previous.removeIdIndex(this);
-      removeFromIdIndex(previous);
+      forget(previous);
     }
     resource.addIdIndex(this);
     indexResource(resource, previous);
+  }
+
+  /** Stops indexing a resource that was taken out of {@link #resources}. */
+  void forget(Resource removed) {
+    removed.removeIdIndex(this);
+    removeFromIdIndex(removed);
+  }
+
+  /** Removes all resources. */
+  void clear() {
+    stopIndexingAll();
+    resources.clear();
+    idIndex = null;
   }
 
   /**
@@ -277,8 +293,7 @@ public class Resources implements Serializable {
   public Resource remove(String href) {
     Resource removed = resources.remove(href);
     if (removed != null) {
-      removed.removeIdIndex(this);
-      removeFromIdIndex(removed);
+      forget(removed);
     }
     return removed;
   }
@@ -327,18 +342,26 @@ public class Resources implements Serializable {
    * The resources that make up this book.
    * Resources can be xhtml pages, images, xml documents, etc.
    *
-   * @return A read-only view of the resources, by href. Use the methods of
-   * this class to change them.
+   * @return The resources, by href. Changes to the map change this
+   * collection.
    */
   public Map<String, Resource> getResourceMap() {
-    return Collections.unmodifiableMap(resources);
+    return new ResourceMap(this);
   }
 
   /**
-   * @return A read-only view of all resources.
+   * The resources by href, for {@link ResourceMap} to read. Changes must go
+   * through this class.
+   */
+  Map<String, Resource> byHref() {
+    return resources;
+  }
+
+  /**
+   * @return All resources. Removing from them removes from this collection.
    */
   public Collection<Resource> getAll() {
-    return Collections.unmodifiableCollection(resources.values());
+    return getResourceMap().values();
   }
 
 
@@ -361,9 +384,7 @@ public class Resources implements Serializable {
    * @param resources
    */
   public void set(Collection<Resource> resources) {
-    stopIndexingAll();
-    this.resources.clear();
-    this.idIndex = null;
+    clear();
     addAll(resources);
   }
 
@@ -519,9 +540,10 @@ public class Resources implements Serializable {
   /**
    * All resource hrefs
    *
-   * @return a read-only view of all resource hrefs
+   * @return All resource hrefs. Removing from them removes from this
+   * collection.
    */
   public Collection<String> getAllHrefs() {
-    return Collections.unmodifiableSet(resources.keySet());
+    return getResourceMap().keySet();
   }
 }
