@@ -1,8 +1,11 @@
 package io.documentnode.epub4j.domain;
 
 import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -50,6 +53,15 @@ public class EpubResourceProvider implements LazyResourceProvider, Closeable {
           "Cannot find entry " + href + " in epub file " + epubFilename);
     }
     return file.getInputStream(zipEntry);
+  }
+
+  /** Whether this provider reads from the given file. */
+  boolean readsFrom(File file) {
+    try {
+      return Files.isSameFile(Paths.get(epubFilename), file.toPath());
+    } catch (IOException e) {
+      return false; // one of them doesn't exist
+    }
   }
 
   /**

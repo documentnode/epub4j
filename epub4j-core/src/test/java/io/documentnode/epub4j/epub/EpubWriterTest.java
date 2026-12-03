@@ -4,15 +4,21 @@ import io.documentnode.epub4j.domain.Author;
 import io.documentnode.epub4j.domain.Book;
 import io.documentnode.epub4j.domain.GuideReference;
 import io.documentnode.epub4j.domain.Identifier;
+import io.documentnode.epub4j.domain.LazyResource;
 import io.documentnode.epub4j.domain.Resource;
 import io.documentnode.epub4j.domain.TOCReference;
 import io.documentnode.epub4j.util.CollectionUtil;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
+import java.util.zip.ZipFile;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -175,4 +181,86 @@ public class EpubWriterTest {
 //	            e.printStackTrace();
 //	        }
 //	    }
+
+  /**
+   * A book read lazily can be written back over its own file: its
+   * resources are copied from the original while writing, not loaded into
+   * memory, and read from the new file afterwards, where they've moved
+   * from EPUB/ to OEBPS/.
+   */
+  @Test
+  public void testWriteOverFileReadLazily() throws IOException {
+    Path folder = Files.createTempDirectory("overwrite");
+    File file = folder.resolve("book.epub").toFile();
+    try {
+      try (InputStream in = getClass().getResourceAsStream(
+          "/testbook1_epub_folder.epub")) {
+        Files.copy(in, file.toPath());
+      }
+      Book expected = new EpubReader().readEpub(
+          getClass().getResourceAsStream("/testbook1.epub"));
+
+      try (Book book = new EpubReader().readEpubLazy(file, "UTF-8")) {
+        new EpubWriter().write(book, file);
+
+        for (int i = 0; i < book.getSpine().size(); i++) {
+          LazyResource chapter =
+              (LazyResource) book.getSpine().getResource(i);
+          Assert.assertFalse("not loaded by writing", chapter.isInitialized());
+          Assert.assertArrayEquals(expected.getSpine().getResource(i).getData(),
+              chapter.getData());
+        }
+      }
+
+      Book written = new EpubReader().readEpub(Files.newInputStream(
+          file.toPath()));
+      Assert.assertEquals(expected.getTitle(), written.getTitle());
+      Assert.assertEquals(expected.getSpine().size(), written.getSpine().size());
+      for (int i = 0; i < expected.getSpine().size(); i++) {
+        Assert.assertArrayEquals(expected.getSpine().getResource(i).getData(),
+            written.getSpine().getResource(i).getData());
+      }
+      try (ZipFile zip = new ZipFile(file)) {
+        Assert.assertNotNull(zip.getEntry("OEBPS/content.opf"));
+        Assert.assertNotNull(zip.getEntry("OEBPS/chapter1.html"));
+        Assert.assertNull(zip.getEntry("EPUB/chapter1.html"));
+      }
+      try (Stream<Path> files = Files.list(folder)) {
+        Assert.assertEquals("no temporary file left", 1, files.count());
+      }
+    } finally {
+      try (Stream<Path> files = Files.list(folder)) {
+        files.forEach(path -> path.toFile().delete());
+      }
+      folder.toFile().delete();
+    }
+  }
+
+  /** Writing to another file doesn't load the lazy resources needlessly. */
+  @Test
+  public void testWriteToOtherFileKeepsBookLazy() throws IOException {
+    Path folder = Files.createTempDirectory("lazyWrite");
+    File source = folder.resolve("source.epub").toFile();
+    File target = folder.resolve("target.epub").toFile();
+    try {
+      try (InputStream in = getClass().getResourceAsStream("/testbook1.epub")) {
+        Files.copy(in, source.toPath());
+      }
+      try (Book book = new EpubReader().readEpubLazy(source, "UTF-8")) {
+        new EpubWriter().write(book, target);
+
+        boolean stillLazy = false;
+        for (Resource resource : book.getResources().getAll()) {
+          stillLazy |= resource instanceof LazyResource
+              && !((LazyResource) resource).isInitialized();
+        }
+        Assert.assertTrue(stillLazy);
+      }
+      Assert.assertTrue(target.length() > 0);
+    } finally {
+      source.delete();
+      target.delete();
+      folder.toFile().delete();
+    }
+  }
 }
