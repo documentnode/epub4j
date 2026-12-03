@@ -10,6 +10,8 @@ import java.io.OutputStreamWriter;
 import java.io.UnsupportedEncodingException;
 import java.io.Writer;
 import java.net.URL;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.xml.parsers.DocumentBuilder;
@@ -47,7 +49,7 @@ public class EpubProcessorSupport {
       String resourcePath;
       if (systemId.startsWith("http:")) {
         URL url = new URL(systemId);
-        resourcePath = "dtd/" + url.getHost() + url.getPath();
+        resourcePath = DTD_FOLDER + url.getHost() + url.getPath();
         previousLocation = resourcePath
             .substring(0, resourcePath.lastIndexOf('/'));
       } else {
@@ -69,28 +71,73 @@ public class EpubProcessorSupport {
     }
   }
 
+  /** The classpath folder of the DTDs bundled with epub4j. */
+  private static final String DTD_FOLDER = "dtd/";
+
   /**
-   * DTDs bundled with epub4j, read from the classpath once. Only files that
-   * exist are stored, so its size is bounded by what's in the jar.
+   * Most DTDs kept in {@link #RESOLVED_RESOURCES}. epub4j bundles 50; the
+   * cap is for paths that still reach the same file under another name,
+   * e.g. in another letter case on a case-insensitive file system.
+   */
+  private static final int MAX_CACHED_RESOURCES = 64;
+
+  /**
+   * DTDs bundled with epub4j, read from the classpath once, by normalized
+   * path. Holds at most about {@link #MAX_CACHED_RESOURCES}; DTDs past that
+   * are read from the classpath each time.
    */
   private static final Map<String, byte[]> RESOLVED_RESOURCES =
       new ConcurrentHashMap<>();
 
   private static byte[] loadCachedResource(String resourcePath)
       throws IOException {
-    byte[] cached = RESOLVED_RESOURCES.get(resourcePath);
+    String path = normalizeDtdPath(resourcePath);
+    if (path == null) {
+      return null;
+    }
+    byte[] cached = RESOLVED_RESOURCES.get(path);
     if (cached == null) {
       try (InputStream in = EpubProcessorSupport.class.getClassLoader()
-          .getResourceAsStream(resourcePath)) {
+          .getResourceAsStream(path)) {
         if (in == null) {
           // not bundled: don't remember it, so odd DOCTYPEs can't grow the map
           return null;
         }
         cached = in.readAllBytes();
       }
-      RESOLVED_RESOURCES.putIfAbsent(resourcePath, cached);
+      // threads adding at the same time can each pass the check, so the
+      // map can go over the cap by a few entries, but not grow without limit
+      if (RESOLVED_RESOURCES.size() < MAX_CACHED_RESOURCES) {
+        RESOLVED_RESOURCES.putIfAbsent(path, cached);
+      }
     }
     return cached;
+  }
+
+  /**
+   * The path with "." and ".." segments resolved and empty segments
+   * dropped, so each file has one path, or null if it leaves
+   * {@link #DTD_FOLDER}. The path comes from the document's DOCTYPE, so it
+   * can't be trusted: from a directory classpath, ".." would reach other
+   * files, and a backslash is a separator on Windows.
+   */
+  private static String normalizeDtdPath(String resourcePath) {
+    if (resourcePath.indexOf('\\') >= 0) {
+      return null;
+    }
+    Deque<String> segments = new ArrayDeque<>();
+    for (String segment : resourcePath.split("/")) {
+      if (segment.equals("..")) {
+        if (segments.isEmpty()) {
+          return null;
+        }
+        segments.removeLast();
+      } else if (!segment.isEmpty() && !segment.equals(".")) {
+        segments.addLast(segment);
+      }
+    }
+    String path = String.join("/", segments);
+    return path.startsWith(DTD_FOLDER) ? path : null;
   }
 
   /**
