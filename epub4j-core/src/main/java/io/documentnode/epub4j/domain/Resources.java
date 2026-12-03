@@ -2,6 +2,8 @@ package io.documentnode.epub4j.domain;
 
 import io.documentnode.epub4j.Constants;
 import io.documentnode.epub4j.util.StringUtil;
+import java.io.IOException;
+import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,9 +34,11 @@ public class Resources implements Serializable {
    *
    * <p>Every change to {@link #resources} goes through this class (the
    * getters only hand out read-only views), so the index is updated along
-   * with it. What this class can't see is {@code Resource.setId(...)} on a
-   * resource that was already added, so every hit is still checked against
-   * the resource itself, and a stale one triggers a rebuild.</p>
+   * with it. Each resource in the collection also tells it when its id
+   * changes ({@link #idChanged(Resource, String)}). What still isn't seen is
+   * {@code Resource.setHref(...)} on a resource that was already added, so
+   * every hit is checked against the href map too, and a stale one triggers
+   * a rebuild.</p>
    */
   private transient Map<String, Resource> idIndex;
   /** Set once two resources shared an id; removals then rebuild the index. */
@@ -58,9 +62,35 @@ public class Resources implements Serializable {
   private void putResource(Resource resource) {
     Resource previous = this.resources.put(resource.getHref(), resource);
     if (previous != null && previous != resource) {
+      previous.removeIdIndex(this);
       removeFromIdIndex(previous);
     }
+    resource.addIdIndex(this);
     indexResource(resource, previous);
+  }
+
+  /**
+   * Updates the id index for a resource of this collection whose id was
+   * changed from {@code previousId}; called by {@link Resource#setId}.
+   */
+  void idChanged(Resource resource, String previousId) {
+    if (idIndex == null) {
+      return; // built from the current ids when first needed
+    }
+    if (duplicateIds) {
+      rebuildIdIndex();
+      return;
+    }
+    if (previousId != null && idIndex.get(previousId) == resource) {
+      idIndex.remove(previousId);
+    }
+    String id = resource.getId();
+    if (StringUtil.isNotBlank(id)) {
+      Resource other = idIndex.putIfAbsent(id, resource);
+      if (other != null && other != resource) {
+        duplicateIds = true;
+      }
+    }
   }
 
   /**
@@ -128,7 +158,7 @@ public class Resources implements Serializable {
     if (resource == null || isStillIndexedAs(resource, id)) {
       return resource;
     }
-    // stale entry: someone changed an id or href after adding it
+    // stale entry: someone changed the href after adding it
     rebuildIdIndex();
     return idIndex.get(id);
   }
@@ -247,6 +277,7 @@ public class Resources implements Serializable {
   public Resource remove(String href) {
     Resource removed = resources.remove(href);
     if (removed != null) {
+      removed.removeIdIndex(this);
       removeFromIdIndex(removed);
     }
     return removed;
@@ -330,6 +361,7 @@ public class Resources implements Serializable {
    * @param resources
    */
   public void set(Collection<Resource> resources) {
+    stopIndexingAll();
     this.resources.clear();
     this.idIndex = null;
     addAll(resources);
@@ -353,8 +385,29 @@ public class Resources implements Serializable {
    * @param resources A map with as keys the resources href and as values the Resources
    */
   public void set(Map<String, Resource> resources) {
-    this.resources = new HashMap<String, Resource>(resources);
+    stopIndexingAll();
+    this.resources = new HashMap<>(resources);
     this.idIndex = null;
+    startIndexingAll();
+  }
+
+  private void stopIndexingAll() {
+    for (Resource resource : this.resources.values()) {
+      resource.removeIdIndex(this);
+    }
+  }
+
+  private void startIndexingAll() {
+    for (Resource resource : this.resources.values()) {
+      resource.addIdIndex(this);
+    }
+  }
+
+  /** Has the resources tell this collection about id changes again. */
+  private void readObject(ObjectInputStream in)
+      throws IOException, ClassNotFoundException {
+    in.defaultReadObject();
+    startIndexingAll();
   }
 
 

@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -189,6 +191,43 @@ public class ResourcesLoaderTest {
             "OEBPS/text/chapter1.html"), hrefs);
         Assert.assertArrayEquals("<html/>".getBytes(encoding),
             resources.getByHref("OEBPS/text/chapter1.html").getData());
+      }
+    } finally {
+      zip.delete();
+    }
+  }
+
+  /**
+   * The uncompressed size in a zip's headers is only a hint.
+   * wrong_size_in_header.epub is a small, valid EPUB except that its central
+   * directory claims 2 GB for OEBPS/chapter1.html, which holds 152 bytes (as
+   * a corrupt or hostile file might): loading must not allocate that much or
+   * lose the entry's data, eagerly or lazily, and the book still reads.
+   */
+  @Test
+  public void testLoadResources_ZipFile_ignoresWrongSizeInHeader()
+      throws IOException {
+    File zip = File.createTempFile("wrongSize", ".epub");
+    try {
+      try (InputStream in = getClass().getResourceAsStream(
+          "/wrong_size_in_header.epub")) {
+        Files.copy(in, zip.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      }
+      for (List<MediaType> lazyTypes : Arrays.asList(
+          Collections.<MediaType>emptyList(),
+          Arrays.asList(MediaTypes.mediaTypes))) {
+        Resources resources = ResourcesLoader.loadResources(
+            new ZipFile(zip), encoding, lazyTypes);
+        byte[] chapter = resources.getByHref("OEBPS/chapter1.html").getData();
+        Assert.assertEquals(152, chapter.length);
+        Assert.assertTrue(new String(chapter, encoding)
+            .contains("<p>small</p>"));
+      }
+      try (ZipFile zipFile = new ZipFile(zip)) {
+        Book book = new EpubReader().readEpubLazy(zipFile, encoding);
+        Assert.assertEquals("Wrong size in header", book.getTitle());
+        Assert.assertEquals(152,
+            book.getSpine().getResource(0).getData().length);
       }
     } finally {
       zip.delete();

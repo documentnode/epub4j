@@ -37,8 +37,10 @@ public class ResourcesLoader {
    *
    * <p>Plain (unencrypted, non-split) archives are read through a single
    * {@link java.util.zip.ZipFile}, which opens the file once and reads every
-   * entry into an exactly sized array. zip4j opens the file again for every
-   * entry, which is much slower for books with many chapters. Encrypted or
+   * entry into an array sized from its header (only a hint, see
+   * {@link IOUtil#toByteArray(InputStream, long)}). zip4j opens the file
+   * again for every entry, which is much slower for books with many
+   * chapters. Encrypted or
    * split archives, and archives whose entry names the JDK can't decode,
    * still go through zip4j.</p>
    *
@@ -101,7 +103,7 @@ public class ResourcesLoader {
         } else {
           try (InputStream in = jdkZip.getInputStream(zipEntry)) {
             resource = new Resource(null,
-                IOUtil.toByteArray(in, (int) zipEntry.getSize()), href,
+                IOUtil.toByteArray(in, zipEntry.getSize()), href,
                 MediaTypes.determineMediaType(href));
           }
         }
@@ -137,7 +139,7 @@ public class ResourcesLoader {
         // zip4j opens the file for every entry stream: always close it
         try (InputStream in = zipFile.getInputStream(zipEntry)) {
           resource = new Resource(null,
-              IOUtil.toByteArray(in, (int) zipEntry.getUncompressedSize()),
+              IOUtil.toByteArray(in, zipEntry.getUncompressedSize()),
               href, MediaTypes.determineMediaType(href));
         }
       }
@@ -196,12 +198,12 @@ public class ResourcesLoader {
         continue;
       }
 
-      // store resource. The local header size may be 0 when the entry uses
-      // a data descriptor; toByteArray then falls back to reading until EOF.
+      // store resource. The local header size is only a hint: it may be 0
+      // when the entry uses a data descriptor, or wrong in a corrupt file;
+      // toByteArray reads what the entry actually holds.
       String href = zipEntry.getFileName();
       Resource resource = new Resource(null,
-          IOUtil.toByteArray(zipInputStream,
-              (int) zipEntry.getUncompressedSize()),
+          IOUtil.toByteArray(zipInputStream, zipEntry.getUncompressedSize()),
           href, MediaTypes.determineMediaType(href));
       addResource(result, resource, defaultHtmlEncoding);
     } while (zipEntry != null);

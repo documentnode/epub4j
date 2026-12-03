@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.io.Reader;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.util.Arrays;
 
 /**
  * Most of the functions herein are re-implementations of the ones in
@@ -52,36 +53,63 @@ public class IOUtil {
   /**
    * Reads data from the InputStream, using the specified buffer size.
    *
-   * This is meant for situations where memory is tight, since
-   * it prevents buffer expansion.
-   *
    * @param in the stream to read data from
-   * @param size the size of the array to create
-   * @return the array, or null
-   * @throws IOException
+   * @param size the expected number of bytes, only a hint
+   * @return the contents of the stream
+   * @throws IOException if reading fails
+   * @deprecated use {@link #toByteArray(InputStream, long)}, which this
+   *     calls; it no longer returns null when memory runs out
    */
+  @Deprecated
   public static byte[] toByteArray(InputStream in, int size)
       throws IOException {
-
-    try {
-      ByteArrayOutputStream result;
-
-      if (size > 0) {
-        result = new ByteArrayOutputStream(size);
-      } else {
-        result = new ByteArrayOutputStream();
-      }
-
-      copy(in, result);
-      result.flush();
-      return result.toByteArray();
-    } catch (OutOfMemoryError error) {
-      //Return null so it gets loaded lazily.
-      return null;
-    }
-
+    return toByteArray(in, (long) size);
   }
 
+  /**
+   * The largest buffer {@link #toByteArray(InputStream, long)} allocates up
+   * front from a size hint. Larger entries are read into a growing buffer,
+   * so a wrong size can't make it allocate more than this before any data
+   * has been read.
+   */
+  static final int MAX_PREALLOCATION = 16 * 1024 * 1024;
+
+  /**
+   * Reads the whole stream. The expected size, e.g. from a zip entry's
+   * header, is only a hint: when it's plausible the data is read straight
+   * into an array of that size, but what's returned is always what the
+   * stream holds, whether the hint was too small or too large. A hint above
+   * {@link #MAX_PREALLOCATION}, from a corrupt or hostile file, doesn't make
+   * it allocate more than that up front.
+   *
+   * @param in the stream to read data from
+   * @param sizeHint the expected number of bytes; zero or negative if
+   *     unknown
+   * @return the contents of the stream
+   * @throws IOException if reading fails
+   */
+  public static byte[] toByteArray(InputStream in, long sizeHint)
+      throws IOException {
+    if (sizeHint <= 0 || sizeHint > MAX_PREALLOCATION) {
+      return in.readAllBytes();
+    }
+    byte[] buffer = new byte[(int) sizeHint];
+    int read = in.readNBytes(buffer, 0, buffer.length);
+    if (read < buffer.length) {
+      return Arrays.copyOf(buffer, read); // the hint was too large
+    }
+    int next = in.read();
+    if (next < 0) {
+      return buffer; // the hint was right
+    }
+    // the hint was too small: read the rest
+    ByteArrayOutputStream result =
+        new ByteArrayOutputStream(buffer.length + IO_COPY_BUFFER_SIZE);
+    result.write(buffer);
+    result.write(next);
+    in.transferTo(result);
+    return result.toByteArray();
+  }
 
   /**
    * if totalNrRead &lt; 0 then totalNrRead is returned, if
