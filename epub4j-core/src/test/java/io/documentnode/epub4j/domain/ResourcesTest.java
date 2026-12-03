@@ -5,6 +5,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -140,6 +146,135 @@ public class ResourcesTest {
 
 		Assert.assertSame(chapter, copy.getById("b"));
 		Assert.assertNull(copy.getById("a"));
+	}
+
+	/** A removed resource's id is free again. */
+	@Test
+	public void testRemoveFreesId() {
+		Resources resources = new Resources();
+		resources.add(new Resource("a", "1".getBytes(), "chapter.xhtml",
+				MediaTypes.XHTML));
+
+		resources.remove("chapter.xhtml");
+
+		Assert.assertNull(resources.getById("a"));
+		Assert.assertFalse(resources.containsId("a"));
+	}
+
+	/**
+	 * A resource added at the href of another replaces it in the index too,
+	 * and renaming the replaced one no longer affects the collection.
+	 */
+	@Test
+	public void testReplaceAtSameHref() {
+		Resources resources = new Resources();
+		Resource old = resources.add(new Resource("a", "1".getBytes(),
+				"chapter.xhtml", MediaTypes.XHTML));
+		Resource replacement = resources.add(new Resource("b", "2".getBytes(),
+				"chapter.xhtml", MediaTypes.XHTML));
+
+		Assert.assertSame(replacement, resources.getById("b"));
+		Assert.assertNull(resources.getById("a"));
+
+		old.setId("c");
+		Assert.assertNull(resources.getById("c"));
+		Assert.assertSame(replacement, resources.getById("b"));
+	}
+
+	/** set(Collection) replaces the index, and drops the old resources. */
+	@Test
+	public void testSetCollection() {
+		Resources resources = new Resources();
+		Resource old = resources.add(new Resource("a", "1".getBytes(),
+				"old.xhtml", MediaTypes.XHTML));
+		Resource added = new Resource("b", "2".getBytes(), "new.xhtml",
+				MediaTypes.XHTML);
+
+		resources.set(Collections.singletonList(added));
+
+		Assert.assertNull(resources.getById("a"));
+		Assert.assertSame(added, resources.getById("b"));
+		old.setId("c");
+		Assert.assertNull(resources.getById("c"));
+		added.setId("d");
+		Assert.assertSame(added, resources.getById("d"));
+		Assert.assertNull(resources.getById("b"));
+	}
+
+	/** set(Map) replaces the index, and drops the old resources. */
+	@Test
+	public void testSetMap() {
+		Resources resources = new Resources();
+		Resource old = resources.add(new Resource("a", "1".getBytes(),
+				"old.xhtml", MediaTypes.XHTML));
+		Resource added = new Resource("b", "2".getBytes(), "new.xhtml",
+				MediaTypes.XHTML);
+
+		resources.set(Collections.singletonMap("new.xhtml", added));
+
+		Assert.assertNull(resources.getById("a"));
+		Assert.assertSame(added, resources.getById("b"));
+		old.setId("c");
+		Assert.assertNull(resources.getById("c"));
+		added.setId("d");
+		Assert.assertSame(added, resources.getById("d"));
+		Assert.assertNull(resources.getById("b"));
+	}
+
+	/**
+	 * addAll keeps ids as they are, even duplicates: removing the resource
+	 * that's found leaves the other findable.
+	 */
+	@Test
+	public void testDuplicateIdsFromAddAll() {
+		Resources resources = new Resources();
+		Resource first = new Resource("a", "1".getBytes(), "first.xhtml",
+				MediaTypes.XHTML);
+		Resource second = new Resource("a", "2".getBytes(), "second.xhtml",
+				MediaTypes.XHTML);
+		resources.addAll(Arrays.asList(first, second));
+
+		Resource found = resources.getById("a");
+		Assert.assertTrue(found == first || found == second);
+
+		resources.remove(found.getHref());
+		Assert.assertSame(found == first ? second : first,
+				resources.getById("a"));
+	}
+
+	/**
+	 * A resource whose href changes after it was added is still found by
+	 * its id: it's still in the collection, under the href it was added
+	 * with.
+	 */
+	@Test
+	public void testGetByIdAfterHrefChange() {
+		Resources resources = new Resources();
+		Resource chapter = resources.add(new Resource("a", "1".getBytes(),
+				"chapter.xhtml", MediaTypes.XHTML));
+
+		chapter.setHref("moved.xhtml");
+
+		Assert.assertSame(chapter, resources.getById("a"));
+		Assert.assertSame(chapter, resources.getByHref("chapter.xhtml"));
+	}
+
+	/** Every resource of a large collection is found by its own id. */
+	@Test
+	public void testManyResources() {
+		Resources resources = new Resources();
+		List<Resource> added = new ArrayList<>();
+		for (int i = 0; i < 2000; i++) {
+			// the same id for all: add() makes each one unique
+			added.add(resources.add(new Resource("chapter", "x".getBytes(),
+					"chapter" + i + ".xhtml", MediaTypes.XHTML)));
+		}
+
+		Set<String> ids = new HashSet<>();
+		for (Resource resource : added) {
+			Assert.assertTrue("unique id", ids.add(resource.getId()));
+			Assert.assertSame(resource, resources.getById(resource.getId()));
+		}
 	}
 
 	private static Resources serializedCopy(Resources resources)
