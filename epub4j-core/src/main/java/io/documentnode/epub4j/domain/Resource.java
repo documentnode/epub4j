@@ -232,6 +232,19 @@ public class Resource implements Serializable {
     idIndexes.add(new WeakReference<>(resources));
   }
 
+  /** Whether the collection is told when this resource's id changes. */
+  boolean isIdIndexedBy(Resources resources) {
+    if (idIndexes == null) {
+      return false;
+    }
+    for (Resources indexed : liveIdIndexes()) {
+      if (indexed == resources) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Stops telling the collection about id changes. */
   void removeIdIndex(Resources resources) {
     if (idIndexes == null) {

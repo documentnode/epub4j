@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -42,6 +43,12 @@ public class Resources implements Serializable {
   private transient Map<String, Resource> idIndex;
   /** Set once two resources shared an id; removals then rebuild the index. */
   private transient boolean duplicateIds;
+  /**
+   * Resources that are in {@link #resources} under more than one href, with
+   * the number of hrefs beyond the first. A resource stays indexed until its
+   * last href is removed.
+   */
+  private transient Map<Resource, Integer> extraHrefs;
 
   /**
    * Adds a resource to the resources.
@@ -64,16 +71,46 @@ public class Resources implements Serializable {
 
   /** Puts the resource at the href, and indexes it. */
   void putResource(String href, Resource resource) {
+    boolean alreadyIn = resource.isIdIndexedBy(this);
     Resource previous = this.resources.put(href, resource);
-    if (previous != null && previous != resource) {
+    if (previous == resource) {
+      return;
+    }
+    if (previous != null) {
       forget(previous);
     }
-    resource.addIdIndex(this);
+    if (alreadyIn) {
+      // the same resource under another href
+      countExtraHref(resource);
+    } else {
+      resource.addIdIndex(this);
+    }
     indexResource(resource, previous);
   }
 
-  /** Stops indexing a resource that was taken out of {@link #resources}. */
+  /** Counts one more href for a resource that is already in the collection. */
+  private void countExtraHref(Resource resource) {
+    if (extraHrefs == null) {
+      extraHrefs = new IdentityHashMap<>();
+    }
+    extraHrefs.merge(resource, 1, Integer::sum);
+  }
+
+  /**
+   * Called when one href of the resource was taken out of
+   * {@link #resources}. Stops indexing the resource if that was its last
+   * href.
+   */
   void forget(Resource removed) {
+    Integer extra = extraHrefs == null ? null : extraHrefs.get(removed);
+    if (extra != null) {
+      if (extra == 1) {
+        extraHrefs.remove(removed);
+      } else {
+        extraHrefs.put(removed, extra - 1);
+      }
+      return;
+    }
     removed.removeIdIndex(this);
     removeFromIdIndex(removed);
   }
@@ -83,6 +120,7 @@ public class Resources implements Serializable {
     stopIndexingAll();
     resources.clear();
     idIndex = null;
+    extraHrefs = null;
   }
 
   /**
@@ -157,7 +195,9 @@ public class Resources implements Serializable {
       String id = resource.getId();
       if (StringUtil.isNotBlank(id)) {
         // keep the first one, like the old linear scan did
-        if (index.putIfAbsent(id, resource) != null) {
+        // one resource under several hrefs isn't a duplicate
+        Resource first = index.putIfAbsent(id, resource);
+        if (first != null && first != resource) {
           duplicateIds = true;
         }
       }
@@ -418,9 +458,15 @@ public class Resources implements Serializable {
     }
   }
 
+  /** Indexes every resource, counting those under more than one href. */
   private void startIndexingAll() {
+    extraHrefs = null;
     for (Resource resource : this.resources.values()) {
-      resource.addIdIndex(this);
+      if (resource.isIdIndexedBy(this)) {
+        countExtraHref(resource);
+      } else {
+        resource.addIdIndex(this);
+      }
     }
   }
 

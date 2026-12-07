@@ -473,6 +473,76 @@ public class ResourcesTest {
 		Assert.assertEquals(1, opf.split("id=\"chapter\"", -1).length - 1);
 	}
 
+	/** A collection with one resource, id "a", at a.html and at alias.html. */
+	private static Resources withAlias() {
+		Resources resources = new Resources();
+		Resource chapter = resources.add(new Resource("a", "1".getBytes(),
+				"a.html", MediaTypes.XHTML));
+		resources.getResourceMap().put("alias.html", chapter);
+		return resources;
+	}
+
+	/** Asserts the resource at a.html is found by its id, also after a rename. */
+	private static void assertStillIndexed(Resources resources) {
+		Resource chapter = resources.getByHref("a.html");
+		Assert.assertSame(chapter, resources.getById("a"));
+		chapter.setId("b");
+		Assert.assertSame(chapter, resources.getById("b"));
+		Assert.assertNull(resources.getById("a"));
+	}
+
+	/**
+	 * A resource under two hrefs stays indexed when one of them is removed,
+	 * whichever way it is removed.
+	 */
+	@Test
+	public void testRemovingOneOfTwoHrefsKeepsResourceIndexed() {
+		Resources resources = withAlias();
+		resources.getResourceMap().remove("alias.html");
+		assertStillIndexed(resources);
+
+		resources = withAlias();
+		resources.getResourceMap().put("alias.html", new Resource("other",
+				"2".getBytes(), "alias.html", MediaTypes.XHTML));
+		assertStillIndexed(resources);
+		Assert.assertNotNull(resources.getById("other"));
+
+		resources = withAlias();
+		for (Iterator<String> it = resources.getAllHrefs().iterator();
+				it.hasNext(); ) {
+			if (it.next().equals("alias.html")) {
+				it.remove();
+			}
+		}
+		assertStillIndexed(resources);
+	}
+
+	/** Once its last href is removed, the resource is no longer indexed. */
+	@Test
+	public void testRemovingBothHrefsUnindexesResource() {
+		Resources resources = withAlias();
+		Resource chapter = resources.getByHref("a.html");
+
+		resources.getResourceMap().remove("alias.html");
+		resources.getResourceMap().remove("a.html");
+
+		Assert.assertNull(resources.getById("a"));
+		chapter.setId("b");
+		Assert.assertNull(resources.getById("b"));
+	}
+
+	/** The count of hrefs per resource survives serialization. */
+	@Test
+	public void testTwoHrefsAfterSerialization() throws Exception {
+		Resources copy = serializedCopy(withAlias());
+		Assert.assertSame(copy.getByHref("a.html"),
+				copy.getByHref("alias.html"));
+
+		copy.getResourceMap().remove("alias.html");
+
+		assertStillIndexed(copy);
+	}
+
 	private static Resources serializedCopy(Resources resources)
 			throws IOException, ClassNotFoundException {
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
