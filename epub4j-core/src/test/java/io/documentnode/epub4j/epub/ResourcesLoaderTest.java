@@ -323,8 +323,9 @@ public class ResourcesLoaderTest {
 
   /**
    * wrong_crc.epub is a small, valid EPUB except that the CRC of
-   * OEBPS/chapter1.html doesn't match its data. Loading it fails, as it
-   * does with zip4j, instead of loading the corrupt data without an error.
+   * OEBPS/chapter1.html doesn't match its data. Loading it fails with the
+   * JDK reader's own CRC check, which reports the CRC in the zip and the
+   * CRC of the data, rather than falling back to zip4j.
    */
   @Test
   public void testLoadResources_ZipFile_rejectsWrongCrc() throws IOException {
@@ -340,6 +341,8 @@ public class ResourcesLoaderTest {
       } catch (ZipException e) {
         Assert.assertTrue(e.getMessage(), e.getMessage().contains(
             "crc verification failed for OEBPS/chapter1.html"));
+        Assert.assertTrue("from the JDK reader's check: " + e.getMessage(),
+            e.getMessage().contains("(expected crc c5596d32, got c5596d33)"));
       }
     } finally {
       zip.delete();
