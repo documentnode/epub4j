@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -295,5 +296,106 @@ public class EpubWriterTest {
       }
     }
     Assert.assertArrayEquals("<html>streamed</html>".getBytes(), written);
+  }
+
+  /** A book with one chapter whose content can't be read. */
+  private static Book bookWithUnreadableChapter(InputStream content) {
+    Book book = new Book();
+    book.getMetadata().addTitle("Broken");
+    book.addSection("Chapter 1", new Resource("chapter1.html") {
+      @Override
+      public InputStream getInputStream() throws IOException {
+        if (content == null) {
+          throw new IOException("can't open");
+        }
+        return content;
+      }
+    });
+    return book;
+  }
+
+  /** Gives a few bytes, then fails, like a file that breaks mid-read. */
+  private static InputStream failingAfterSomeBytes() {
+    return new InputStream() {
+      private int left = 10;
+
+      @Override
+      public int read() throws IOException {
+        if (left-- > 0) {
+          return 'x';
+        }
+        throw new IOException("broken while reading");
+      }
+    };
+  }
+
+  /**
+   * Writing to a file fails when a resource can't be read, whether opening
+   * it fails or reading it fails partway, and the file keeps its contents.
+   */
+  @Test
+  public void testWriteToFileFailsOnUnreadableResource() throws IOException {
+    Path folder = Files.createTempDirectory("unreadable");
+    Path file = folder.resolve("book.epub");
+    try {
+      try (InputStream in = getClass().getResourceAsStream("/testbook1.epub")) {
+        Files.copy(in, file);
+      }
+      byte[] original = Files.readAllBytes(file);
+
+      for (Book broken : Arrays.asList(bookWithUnreadableChapter(null),
+          bookWithUnreadableChapter(failingAfterSomeBytes()))) {
+        try {
+          new EpubWriter().write(broken, file.toFile());
+          Assert.fail("wrote a book with an unreadable resource");
+        } catch (IOException e) {
+          Assert.assertTrue(e.getMessage(),
+              e.getMessage().contains("chapter1.html"));
+        }
+        Assert.assertArrayEquals("file unchanged", original,
+            Files.readAllBytes(file));
+        try (Stream<Path> files = Files.list(folder)) {
+          Assert.assertEquals("no temporary file left", 1, files.count());
+        }
+      }
+    } finally {
+      try (Stream<Path> files = Files.list(folder)) {
+        files.forEach(path -> path.toFile().delete());
+      }
+      folder.toFile().delete();
+    }
+  }
+
+  /**
+   * Writing to a stream fails when a resource can't be read, whether opening
+   * it fails or reading it fails partway.
+   */
+  @Test
+  public void testWriteToStreamFailsOnUnreadableResource() {
+    for (Book broken : Arrays.asList(bookWithUnreadableChapter(null),
+        bookWithUnreadableChapter(failingAfterSomeBytes()))) {
+      try {
+        new EpubWriter().write(broken, new ByteArrayOutputStream());
+        Assert.fail("wrote a book with an unreadable resource");
+      } catch (IOException e) {
+        Assert.assertTrue(e.getMessage(),
+            e.getMessage().contains("chapter1.html"));
+      }
+    }
+  }
+
+  /** A resource without data fails the write, naming the resource. */
+  @Test
+  public void testWriteFailsOnResourceWithoutData() {
+    Book book = new Book();
+    book.getMetadata().addTitle("Empty");
+    book.addResource(new Resource("empty", null, "empty.html",
+        io.documentnode.epub4j.domain.MediaTypes.XHTML));
+    try {
+      new EpubWriter().write(book, new ByteArrayOutputStream());
+      Assert.fail("wrote a resource without data");
+    } catch (IOException e) {
+      Assert.assertTrue(e.getMessage(), e.getMessage().contains("empty.html"));
+    }
   }
 }

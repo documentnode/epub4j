@@ -50,6 +50,14 @@ public class EpubWriter {
   }
 
 
+  /**
+   * Writes the book to the stream.
+   *
+   * @param book the book
+   * @param out where to write it
+   * @throws IOException if writing fails, or a resource can't be read; the
+   * stream then holds an incomplete book
+   */
   public void write(Book book, OutputStream out) throws IOException {
     book = processBook(book);
     // The deflater writes in small chunks; buffer them so an unbuffered target
@@ -67,7 +75,9 @@ public class EpubWriter {
   /**
    * Writes the book to the file. It is written to a temporary file in the
    * same folder first and moved into place when complete, so a failed write
-   * leaves no partial file behind and doesn't damage an existing one.
+   * leaves no partial file behind and doesn't damage an existing one. A
+   * resource that can't be read fails the write with an exception, so the
+   * file is never replaced by an incomplete book.
    * <p>
    * The file may also be the one the book was read from with
    * {@link EpubReader#readEpubLazy}; the book's lazy resources keep working
@@ -75,7 +85,8 @@ public class EpubWriter {
    *
    * @param book the book
    * @param file where to write it
-   * @throws IOException if writing fails
+   * @throws IOException if writing fails, or a resource can't be read; the
+   * file is then left as it was
    */
   public void write(Book book, File file) throws IOException {
     Path target = file.toPath().toAbsolutePath();
@@ -150,7 +161,8 @@ public class EpubWriter {
         IOUtil.copy(inputStream, resultStream);
       }
     } catch (Exception e) {
-      log.error(e.getMessage(), e);
+      throw new IOException(
+          "Could not write resource " + resource.getHref(), e);
     }
   }
 
