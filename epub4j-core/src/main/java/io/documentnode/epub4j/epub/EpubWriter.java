@@ -16,6 +16,8 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -135,10 +137,23 @@ public class EpubWriter {
   }
 
 
+  /**
+   * Writes each resource once, under its own href. A resource that is in the
+   * book under several hrefs appears in getAll() once for each of them.
+   *
+   * @throws IOException if two different resources have the same href
+   */
   private void writeResources(Book book, ZipOutputStream resultStream)
       throws IOException {
+    Map<String, Resource> written = new HashMap<>();
     for (Resource resource : book.getResources().getAll()) {
-      writeResource(resource, resultStream);
+      Resource previous = written.putIfAbsent(resource.getHref(), resource);
+      if (previous == null) {
+        writeResource(resource, resultStream);
+      } else if (previous != resource) {
+        throw new IOException(
+            "Two resources have the href " + resource.getHref());
+      }
     }
   }
 

@@ -11,10 +11,8 @@ import io.documentnode.epub4j.domain.SpineReference;
 import io.documentnode.epub4j.util.StringUtil;
 import io.documentnode.minilog.Logger;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Collectors;
 import javax.xml.stream.XMLStreamException;
 import org.xmlpull.v1.XmlSerializer;
 
@@ -118,17 +116,18 @@ public class PackageDocumentWriter extends PackageDocumentBase {
     serializer.endTag(NAMESPACE_OPF, OPFTags.manifest);
   }
 
+  /**
+   * The book's resources sorted by id, each once, also when it is in the
+   * book under several hrefs.
+   */
   private static List<Resource> getAllResourcesSortById(Book book) {
-    List<Resource> allResources = new ArrayList<Resource>(
-        book.getResources().getAll());
-    Collections.sort(allResources, new Comparator<Resource>() {
-
-      @Override
-      public int compare(Resource resource1, Resource resource2) {
-        return resource1.getId().compareToIgnoreCase(resource2.getId());
-      }
-    });
-    return allResources;
+    // distinct() compares hrefs (Resource.equals), so a resource under
+    // several hrefs is listed once
+    return book.getResources().getAll().stream()
+        .distinct()
+        .sorted((resource1, resource2) ->
+            resource1.getId().compareToIgnoreCase(resource2.getId()))
+        .collect(Collectors.toList());
   }
 
   /**

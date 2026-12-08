@@ -15,6 +15,7 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -396,6 +397,78 @@ public class EpubWriterTest {
       Assert.fail("wrote a resource without data");
     } catch (IOException e) {
       Assert.assertTrue(e.getMessage(), e.getMessage().contains("empty.html"));
+    }
+  }
+
+  /**
+   * A resource that is in the book under two hrefs is written once, under
+   * its own href, and listed once in the manifest.
+   */
+  @Test
+  public void testWritesResourceUnderTwoHrefsOnce() throws IOException {
+    Book book = new Book();
+    book.getMetadata().addTitle("Alias");
+    Resource chapter = new Resource("<html/>".getBytes(), "a.html");
+    book.getResources().add(chapter);
+    book.getResources().getResourceMap().put("alias.html", chapter);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+    new EpubWriter().write(book, out);
+
+    int entries = 0;
+    String opf = null;
+    try (ZipInputStream zip = new ZipInputStream(
+        new ByteArrayInputStream(out.toByteArray()))) {
+      for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+        if (entry.getName().equals("OEBPS/a.html")) {
+          entries++;
+        } else if (entry.getName().endsWith(".opf")) {
+          opf = new String(zip.readAllBytes(), StandardCharsets.UTF_8);
+        }
+      }
+    }
+    Assert.assertEquals(1, entries);
+    Assert.assertNotNull(opf);
+    Assert.assertEquals(1, opf.split("href=\"a.html\"", -1).length - 1);
+  }
+
+  /** Two different resources with the same href fail the write. */
+  @Test
+  public void testWriteFailsOnTwoResourcesWithSameHref() {
+    Book book = new Book();
+    book.getMetadata().addTitle("Conflict");
+    book.getResources().add(new Resource("<p>a</p>".getBytes(), "a.html"));
+    book.getResources().getResourceMap().put("b.html",
+        new Resource("<p>b</p>".getBytes(), "a.html"));
+    try {
+      new EpubWriter().write(book, new ByteArrayOutputStream());
+      Assert.fail("wrote two resources with the same href");
+    } catch (IOException e) {
+      Assert.assertEquals("Two resources have the href a.html",
+          e.getMessage());
+    }
+  }
+
+  /**
+   * A resource whose href is changed to one another resource has fails the
+   * write, instead of one of them being lost.
+   */
+  @Test
+  public void testWriteFailsAfterSetHrefToTakenHref() {
+    Book book = new Book();
+    book.getMetadata().addTitle("Conflict");
+    book.getResources().add(new Resource("<p>a</p>".getBytes(), "a.html"));
+    Resource b = book.getResources().add(
+        new Resource("<p>b</p>".getBytes(), "b.html"));
+
+    b.setHref("a.html");
+
+    try {
+      new EpubWriter().write(book, new ByteArrayOutputStream());
+      Assert.fail("wrote two resources with the same href");
+    } catch (IOException e) {
+      Assert.assertEquals("Two resources have the href a.html",
+          e.getMessage());
     }
   }
 }
