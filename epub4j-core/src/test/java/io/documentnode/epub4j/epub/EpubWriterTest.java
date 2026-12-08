@@ -416,20 +416,25 @@ public class EpubWriterTest {
     new EpubWriter().write(book, out);
 
     int entries = 0;
+    boolean aliasWritten = false;
     String opf = null;
     try (ZipInputStream zip = new ZipInputStream(
         new ByteArrayInputStream(out.toByteArray()))) {
       for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
         if (entry.getName().equals("OEBPS/a.html")) {
           entries++;
+        } else if (entry.getName().equals("OEBPS/alias.html")) {
+          aliasWritten = true;
         } else if (entry.getName().endsWith(".opf")) {
           opf = new String(zip.readAllBytes(), StandardCharsets.UTF_8);
         }
       }
     }
     Assert.assertEquals(1, entries);
+    Assert.assertFalse("alias.html isn't written", aliasWritten);
     Assert.assertNotNull(opf);
     Assert.assertEquals(1, opf.split("href=\"a.html\"", -1).length - 1);
+    Assert.assertFalse(opf.contains("alias.html"));
   }
 
   /** Two different resources with the same href fail the write. */
@@ -443,9 +448,10 @@ public class EpubWriterTest {
     try {
       new EpubWriter().write(book, new ByteArrayOutputStream());
       Assert.fail("wrote two resources with the same href");
+    } catch (DuplicateHrefException e) {
+      Assert.assertEquals("a.html", e.getHref());
     } catch (IOException e) {
-      Assert.assertEquals("Two resources have the href a.html",
-          e.getMessage());
+      throw new AssertionError("Unexpected IOException", e);
     }
   }
 
@@ -466,9 +472,10 @@ public class EpubWriterTest {
     try {
       new EpubWriter().write(book, new ByteArrayOutputStream());
       Assert.fail("wrote two resources with the same href");
+    } catch (DuplicateHrefException e) {
+      Assert.assertEquals("a.html", e.getHref());
     } catch (IOException e) {
-      Assert.assertEquals("Two resources have the href a.html",
-          e.getMessage());
+      throw new AssertionError("Unexpected IOException", e);
     }
   }
 }

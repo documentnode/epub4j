@@ -138,21 +138,27 @@ public class EpubWriter {
 
 
   /**
-   * Writes each resource once, under its own href. A resource that is in the
-   * book under several hrefs appears in getAll() once for each of them.
+   * Writes each resource once, under its own href. Other hrefs a resource is
+   * in the book under aren't written, and are logged.
    *
-   * @throws IOException if two different resources have the same href
+   * @throws DuplicateHrefException if two different resources have the same
+   * href
    */
   private void writeResources(Book book, ZipOutputStream resultStream)
       throws IOException {
     Map<String, Resource> written = new HashMap<>();
-    for (Resource resource : book.getResources().getAll()) {
+    for (Map.Entry<String, Resource> entry
+        : book.getResources().getResourceMap().entrySet()) {
+      Resource resource = entry.getValue();
+      if (!entry.getKey().equals(resource.getHref())) {
+        log.warn("Not writing " + entry.getKey() + ": the resource there is "
+            + "written under its own href, " + resource.getHref());
+      }
       Resource previous = written.putIfAbsent(resource.getHref(), resource);
       if (previous == null) {
         writeResource(resource, resultStream);
       } else if (previous != resource) {
-        throw new IOException(
-            "Two resources have the href " + resource.getHref());
+        throw new DuplicateHrefException(resource.getHref());
       }
     }
   }
