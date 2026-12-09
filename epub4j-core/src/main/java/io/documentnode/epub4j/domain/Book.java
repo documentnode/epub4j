@@ -1,6 +1,12 @@
 package io.documentnode.epub4j.domain;
 
+import java.io.Closeable;
+import java.io.File;
+import java.io.IOException;
 import java.io.Serializable;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -39,7 +45,7 @@ import java.util.Map;
  * @author paul
  * @author jake
  */
-public class Book implements Serializable {
+public class Book implements Serializable, Closeable {
 
   private static final long serialVersionUID = 2068355170895770100L;
 
@@ -300,5 +306,129 @@ public class Book implements Serializable {
   public Resource getNcxResource() {
     return ncxResource;
   }
-}
 
+  /**
+   * Closes the epub files held open for this book's lazily loaded resources
+   * (see {@code EpubReader#readEpubLazy}). Books that were read fully into
+   * memory hold no files, so this does nothing for them.
+   *
+   * <p>The book stays usable: a lazy resource read after closing opens the
+   * file again. Without calling this, the file is closed when the book is
+   * garbage collected, which can take a long time in a busy application.</p>
+   *
+   * <p>Only epub4j's own {@link EpubResourceProvider}s are closed. They open
+   * their file again when used, so closing one shared with another book
+   * doesn't break that book. Other {@link LazyResourceProvider}s are left
+   * to whoever created them.</p>
+   *
+   * @throws IOException if closing one of the files fails
+   */
+  @Override
+  public void close() throws IOException {
+    closeAll(providersOf(lazyResources()));
+  }
+
+  /**
+   * Releases the epub file this book reads lazy resources from, e.g. so it
+   * can be replaced. The next lazy read opens it again. Does nothing for
+   * other files.
+   *
+   * @param file the epub file
+   * @throws IOException if closing the file fails
+   */
+  public void releaseFile(File file) throws IOException {
+    closeAll(providersOf(lazyResourcesFrom(file)));
+  }
+
+  /**
+   * Changes where the book's lazy resources look for their data inside the
+   * epub file, for when the file was replaced by one that keeps the
+   * resources in another folder. Afterwards each lazy resource read from the
+   * file reads the entry {@code folder + href}.
+   * <p>
+   * For example, a book read lazily from a file with its chapters in
+   * {@code EPUB/} and written back to that file in {@code OEBPS/} must read
+   * {@code OEBPS/chapter1.html} instead of {@code EPUB/chapter1.html}.
+   * <p>
+   * Resources already in memory, and lazy resources from other files, are
+   * not changed.
+   *
+   * @param file the epub file the lazy resources read from
+   * @param folder the folder in the epub that now holds the resources,
+   *     e.g. "OEBPS/"
+   */
+  public void relocateLazyResources(File file, String folder) {
+    for (LazyResource resource : lazyResourcesFrom(file)) {
+      if (resource != opfResource) {
+        resource.originalHref = folder + resource.getHref();
+      }
+    }
+  }
+
+  /** The book's lazy resources, each once. */
+  private List<LazyResource> lazyResources() {
+    List<Resource> all = new ArrayList<>(resources.getAll());
+    all.add(opfResource);
+    all.add(ncxResource);
+    all.add(coverImage);
+    Set<LazyResource> result =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Resource resource : all) {
+      if (resource instanceof LazyResource) {
+        result.add((LazyResource) resource);
+      }
+    }
+    return new ArrayList<>(result);
+  }
+
+  /** The book's lazy resources that read their data from the file. */
+  private List<LazyResource> lazyResourcesFrom(File file) {
+    List<LazyResource> result = new ArrayList<>();
+    for (LazyResource resource : lazyResources()) {
+      LazyResourceProvider provider = resource.getResourceProvider();
+      if (provider instanceof EpubResourceProvider
+          && ((EpubResourceProvider) provider).readsFrom(file)) {
+        result.add(resource);
+      }
+    }
+    return result;
+  }
+
+  /** The providers the lazy resources load from, each once. */
+  private static Set<LazyResourceProvider> providersOf(
+      List<LazyResource> lazyResources) {
+    Set<LazyResourceProvider> providers =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    for (LazyResource resource : lazyResources) {
+      if (resource.getResourceProvider() != null) {
+        providers.add(resource.getResourceProvider());
+      }
+    }
+    return providers;
+  }
+
+  /**
+   * Closes the {@link EpubResourceProvider}s among the providers. Tries all
+   * of them, then throws the first failure with the others suppressed.
+   */
+  private static void closeAll(Set<LazyResourceProvider> providers)
+      throws IOException {
+    IOException failure = null;
+    for (LazyResourceProvider provider : providers) {
+      if (provider instanceof EpubResourceProvider) {
+        try {
+          ((EpubResourceProvider) provider).close();
+        } catch (IOException e) {
+          if (failure == null) {
+            failure = e;
+          } else {
+            failure.addSuppressed(e);
+          }
+        }
+      }
+    }
+    if (failure != null) {
+      throw failure;
+    }
+  }
+}

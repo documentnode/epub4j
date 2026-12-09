@@ -9,6 +9,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.Serializable;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Objects;
 
 /**
  * Represents a resource that is part of the epub.
@@ -27,6 +32,11 @@ public class Resource implements Serializable {
   private MediaType mediaType;
   private String inputEncoding = Constants.CHARACTER_ENCODING;
   protected byte[] data;
+  /**
+   * Weak back-references to the {@link Resources} this resource is in, to
+   * inform them of id changes.
+   */
+  private transient List<WeakReference<Resources>> idIndexes;
 
   /**
    * Creates an empty Resource with the given href.
@@ -200,7 +210,71 @@ public class Resource implements Serializable {
    * @param id
    */
   public void setId(String id) {
+    String previousId = this.id;
     this.id = id;
+    if (idIndexes != null && !Objects.equals(previousId, id)) {
+      for (Resources resources : liveIdIndexes()) {
+        resources.idChanged(this, previousId);
+      }
+    }
+  }
+
+  /** Has the collection told when this resource's id changes. */
+  void addIdIndex(Resources resources) {
+    if (idIndexes == null) {
+      idIndexes = new ArrayList<>(1);
+    }
+    for (Resources indexed : liveIdIndexes()) {
+      if (indexed == resources) {
+        return;
+      }
+    }
+    idIndexes.add(new WeakReference<>(resources));
+  }
+
+  /** Whether the collection is told when this resource's id changes. */
+  boolean isIdIndexedBy(Resources resources) {
+    if (idIndexes == null) {
+      return false;
+    }
+    for (Resources indexed : liveIdIndexes()) {
+      if (indexed == resources) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Stops telling the collection about id changes. */
+  void removeIdIndex(Resources resources) {
+    if (idIndexes == null) {
+      return;
+    }
+    idIndexes.removeIf(reference -> {
+      Resources indexed = reference.get();
+      return indexed == null || indexed == resources;
+    });
+    if (idIndexes.isEmpty()) {
+      idIndexes = null;
+    }
+  }
+
+  /**
+   * The collections indexing this resource that are still in use; drops the
+   * ones that have been garbage collected.
+   */
+  private List<Resources> liveIdIndexes() {
+    List<Resources> result = new ArrayList<>(idIndexes.size());
+    for (Iterator<WeakReference<Resources>> it = idIndexes.iterator();
+        it.hasNext(); ) {
+      Resources resources = it.next().get();
+      if (resources == null) {
+        it.remove();
+      } else {
+        result.add(resources);
+      }
+    }
+    return result;
   }
 
   /**

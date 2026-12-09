@@ -59,6 +59,11 @@ public class LazyResource extends Resource {
     }
   }
 
+  /** The provider this resource loads its data from. */
+  LazyResourceProvider getResourceProvider() {
+    return resourceProvider;
+  }
+
   /**
    * Initializes the resource by loading its data into memory.
    *
@@ -83,16 +88,15 @@ public class LazyResource extends Resource {
 
       log.debug("Initializing lazy resource: " + this.getHref());
 
-      InputStream in = resourceProvider.getResourceStream(this.originalHref);
-      byte[] readData = IOUtil.toByteArray(in, (int) this.cachedSize);
-      if (readData == null) {
-        throw new IOException(
-            "Could not load the contents of resource: " + this.getHref());
-      } else {
-        this.data = readData;
+      try (InputStream in =
+          resourceProvider.getResourceStream(this.originalHref)) {
+        if (in == null) {
+          throw new IOException(
+              "Could not load the contents of resource: " + this.getHref());
+        }
+        // the size from the zip header is only a hint
+        this.data = IOUtil.toByteArray(in, this.cachedSize);
       }
-
-      in.close();
     }
 
     return data;
